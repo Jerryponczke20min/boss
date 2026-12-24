@@ -1,0 +1,11 @@
+name: BosySakura
+version: 1.0
+main: pl.bosy.sakura.BosySakura
+api-version: '1.21'
+commands:
+  boss:
+    description: Sakura Boss
+    permission: sakura.admin
+permissions:
+  sakura.admin:
+    default: op

@@ -1,0 +1,10 @@
+hp: 20000
+promien-areny: 30
+mnoznik-obrazen: 1.0
+strefa-czasowa: Europe/Warsaw
+godziny: []
+cutscenka:          # czas w tickach (20 = 1 sekunda)
+  promien-w-gore: 50
+  po-dachu: 50
+  po-filarach: 40
+  po-ziemi: 50
