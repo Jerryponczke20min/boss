@@ -17,6 +17,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Transformation;
+import org.bukkit.scoreboard.*;
+import io.papermc.paper.scoreboard.numbers.NumberFormat;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.bukkit.util.Vector;
@@ -38,7 +40,7 @@ public class BosySakura extends JavaPlugin implements Listener {
 
     private final Random random = new Random();
     private final Map<UUID, Double> damage = new HashMap<>();
-    private final Map<UUID, TextDisplay> huds = new HashMap<>();
+    private final Set<UUID> sidebar = new HashSet<>();
     private boolean dying;
     private int castUntil, strikeUntil;
     private final Set<BukkitTask> tasks = new HashSet<>();
@@ -58,7 +60,7 @@ public class BosySakura extends JavaPlugin implements Listener {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::checkHours, 20, 20);
-        Bukkit.getScheduler().runTaskTimer(this, this::hud, 1, 1);
+        Bukkit.getScheduler().runTaskTimer(this, this::boards, 10, 10);
         Bukkit.getScheduler().runTaskTimer(this, this::tick, 2, 2);
     }
 
@@ -142,8 +144,11 @@ public class BosySakura extends JavaPlugin implements Listener {
             b.setBlock(m.createBlockData());
             b.setPersistent(false);
             b.setBrightness(new Display.Brightness(15, 15));
-            b.setTransformation(new Transformation(new Vector3f(-0.15f), new Quaternionf(),
-                    new Vector3f(0.3f), new Quaternionf()));
+            b.setGlowing(true);
+            b.setGlowColorOverride(Color.fromRGB(190, 40, 255));
+            b.setViewRange(3);
+            b.setTransformation(new Transformation(new Vector3f(-0.2f), new Quaternionf(),
+                    new Vector3f(0.4f), new Quaternionf()));
         }));
     }
 
@@ -158,7 +163,10 @@ public class BosySakura extends JavaPlugin implements Listener {
     /** Zapala kolejne LEDy tak, by cala sciezka byla gotowa na koniec etapu. */
     private void light(List<Location> path, int t, int duration) {
         int from = path.size() * t / duration, to = path.size() * (t + 1) / duration;
-        for (int i = from; i < to && i < path.size(); i++) led(path.get(i), Material.PURPLE_STAINED_GLASS);
+        for (int i = from; i < to && i < path.size(); i++) {
+            led(path.get(i), Material.PEARLESCENT_FROGLIGHT);
+            dust(path.get(i), Color.fromRGB(180, 0, 255), 2.5f, 3, 0.25);
+        }
     }
 
     private boolean startCutscene() {
@@ -200,7 +208,9 @@ public class BosySakura extends JavaPlugin implements Listener {
                 if (t < 210 && t % 5 == 0) { // migajace LEDy
                     for (int i = 0; i < leds.size(); i++)
                         ((BlockDisplay) leds.get(i)).setBlock((((i / 3) + t / 5) % 3 == 0
-                                ? Material.PEARLESCENT_FROGLIGHT : Material.PURPLE_STAINED_GLASS).createBlockData());
+                                ? Material.SEA_LANTERN : Material.PEARLESCENT_FROGLIGHT).createBlockData());
+                    for (int i = t / 5 % 4; i < leds.size(); i += 4)
+                        dust(leds.get(i).getLocation(), Color.fromRGB(200, 60, 255), 2f, 1, 0.15);
                     w.playSound(ground, Sound.BLOCK_BEACON_POWER_SELECT, 2, 0.5f + t / 140f);
                 }
                 if (t >= 175 && t < 210) { // ladowanie
@@ -218,11 +228,36 @@ public class BosySakura extends JavaPlugin implements Listener {
                         if (away.lengthSquared() < 0.01) away = new Vector(1, 0, 0);
                         p.setVelocity(away.normalize().multiply(1.6).setY(0.7));
                     }
+                    w.playSound(ground, Sound.ENTITY_WARDEN_ROAR, 4, 0.8f);
+                    w.strikeLightningEffect(ground);
+                    for (int i = 0; i < 6; i++) {
+                        double ang = Math.PI * i / 3;
+                        w.strikeLightningEffect(ground.clone().add(Math.cos(ang) * 8, 0, Math.sin(ang) * 8));
+                    }
                     breakGround(s);
                     rising = new Model(ground.clone().subtract(0, 4.5, 0));
                     model = rising;
                 }
-                debris.forEach(d -> { d.vel.setY(d.vel.getY() - 0.04); d.pos.add(d.vel); d.e.teleport(d.pos); });
+                if (t >= 210 && t < 240) { // fala uderzeniowa i slup swiatla
+                    double r = (t - 209) * 0.7;
+                    for (double ang = 0; ang < Math.PI * 2; ang += 0.5 / r) {
+                        Location l = ground.clone().add(Math.cos(ang) * r, 0.3, Math.sin(ang) * r);
+                        dust(l, Color.fromRGB(190, 40, 255), 3f, 1, 0.1);
+                        if (t % 4 == 0) w.spawnParticle(Particle.EXPLOSION, l, 1);
+                    }
+                    for (double y = 0; y < 25; y += 0.6)
+                        dust(ground.clone().add(0, y, 0), Color.fromRGB(255, 120, 255), 3f, 3, 0.7);
+                }
+                if (t == 220 || t == 232) {
+                    w.spawnParticle(Particle.EXPLOSION_EMITTER, ground.clone().add(0, 2, 0), 5, 3, 1, 3, 0, null, true);
+                    w.playSound(ground, Sound.ENTITY_GENERIC_EXPLODE, 4, 0.5f);
+                }
+                for (Debris d : debris) {
+                    d.vel.setY(d.vel.getY() - 0.035);
+                    d.pos.add(d.vel);
+                    d.pos.setYaw(d.pos.getYaw() + 17); // obracaja sie w locie
+                    d.e.teleport(d.pos);
+                }
                 if (t > 215 && rising != null) {
                     float f = Math.min(1, (t - 215) / 60f);
                     rising.move(ground.clone().subtract(0, 4.5 * (1 - f), 0));
@@ -245,23 +280,29 @@ public class BosySakura extends JavaPlugin implements Listener {
         int floor = s.getBlockY() - 1;
         for (int x = -4; x <= 4; x++)
             for (int z = -4; z <= 4; z++) {
-                if (x * x + z * z > 17) continue;
+                if (x * x + z * z > 20) continue;
                 for (int y = floor - 1; y <= floor; y++) {
                     Block b = w.getBlockAt(s.getBlockX() + x, y, s.getBlockZ() + z);
                     if (b.getType().isAir()) continue;
                     faked.add(b.getLocation());
                     nearby().forEach(p -> p.sendBlockChange(b.getLocation(), Material.AIR.createBlockData()));
-                    if (y != floor || random.nextInt(3) == 0) continue;
+                    if (y != floor) continue;
+                    for (int copy = 0; copy < 2; copy++) {
                     Debris d = new Debris();
                     d.pos = b.getLocation().add(0, 1, 0);
-                    d.vel = new Vector(x * 0.07 + random.nextDouble(-0.08, 0.08), random.nextDouble(0.35, 0.8),
-                            z * 0.07 + random.nextDouble(-0.08, 0.08));
+                    d.vel = new Vector(x * 0.08 + random.nextDouble(-0.15, 0.15), random.nextDouble(0.4, 1.1),
+                            z * 0.08 + random.nextDouble(-0.15, 0.15));
+                    float size = (float) random.nextDouble(0.3, 1.1);
                     d.e = w.spawn(d.pos, BlockDisplay.class, e -> {
                         e.setBlock(b.getBlockData());
                         e.setPersistent(false);
                         e.setTeleportDuration(2);
+                        e.setTransformation(new Transformation(new Vector3f(-size / 2),
+                                new Quaternionf().rotateXYZ(random.nextFloat() * 6, random.nextFloat() * 6, random.nextFloat() * 6),
+                                new Vector3f(size), new Quaternionf()));
                     });
                     debris.add(d);
+                    }
                 }
             }
     }
@@ -288,7 +329,7 @@ public class BosySakura extends JavaPlugin implements Listener {
     // ---------- boss ----------
     private void spawnBoss(Location at) {
         cutscene = false;
-        hp = getConfig().getDouble("hp", 10000);
+        hp = getConfig().getDouble("zycie", 5000);
         dying = false;
         damage.clear();
         ticks = 0;
@@ -304,7 +345,7 @@ public class BosySakura extends JavaPlugin implements Listener {
             h.setRemoveWhenFarAway(false);
             h.getEquipment().clear();
             h.setCanPickupItems(false);
-            h.getAttribute(Attribute.SCALE).setBaseValue(2.0);
+            h.getAttribute(Attribute.SCALE).setBaseValue(2.8);
         });
         bar = Bukkit.createBossBar("", BarColor.PINK, BarStyle.SOLID);
         updateBar();
@@ -313,7 +354,7 @@ public class BosySakura extends JavaPlugin implements Listener {
 
     private void updateBar() {
         if (bar == null) return;
-        double max = getConfig().getDouble("hp", 10000);
+        double max = getConfig().getDouble("zycie", 5000);
         bar.setTitle("§d§l✿ Sakura Boss ✿ §f" + (int) Math.ceil(hp) + "/" + (int) max);
         bar.setProgress(Math.max(0, Math.min(1, hp / max)));
     }
@@ -322,8 +363,9 @@ public class BosySakura extends JavaPlugin implements Listener {
         tasks.forEach(BukkitTask::cancel);
         tasks.clear();
         restoreArena();
-        huds.values().forEach(Entity::remove);
-        huds.clear();
+        new ArrayList<>(sidebar).forEach(this::hideBoard);
+        fx.forEach(Entity::remove);
+        fx.clear();
         dying = false;
         if (hitbox != null) hitbox.remove();
         if (model != null) model.remove();
@@ -367,7 +409,7 @@ public class BosySakura extends JavaPlugin implements Listener {
         }
         visual.getWorld().spawnParticle(Particle.CHERRY_LEAVES, visual.clone().add(0, 3, 0), 3, 2.5, 1.5, 2.5);
 
-        boolean rage = hp < getConfig().getDouble("hp", 10000) / 2;
+        boolean rage = hp < getConfig().getDouble("zycie", 5000) / 2;
         if (!targets().isEmpty() && ticks % (rage ? 100 : 160) == 0) skill(random.nextInt(5));
     }
 
@@ -376,81 +418,179 @@ public class BosySakura extends JavaPlugin implements Listener {
     }
 
     // ---------- umiejetnosci ----------
+    private final List<Entity> fx = new ArrayList<>();
+
+    private void after(long delay, Runnable r) { tasks.add(Bukkit.getScheduler().runTaskLater(this, r, delay)); }
+
+    /** Kupka blokow trzymajaca sie razem. */
+    private List<BlockDisplay> clump(Location at, Material m, int n, double spread, float size) {
+        List<BlockDisplay> list = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Vector3f off = new Vector3f((float) random.nextDouble(-spread, spread),
+                    (float) random.nextDouble(-spread, spread), (float) random.nextDouble(-spread, spread));
+            Quaternionf rot = new Quaternionf().rotateXYZ(random.nextFloat() * 6, random.nextFloat() * 6, 0);
+            Vector3f corner = new Vector3f(off).sub(new Vector3f(size / 2).rotate(rot));
+            list.add(at.getWorld().spawn(at, BlockDisplay.class, b -> {
+                b.setBlock(m.createBlockData());
+                b.setPersistent(false);
+                b.setTeleportDuration(2);
+                b.setBrightness(new Display.Brightness(15, 15));
+                b.setTransformation(new Transformation(corner, rot, new Vector3f(size), new Quaternionf()));
+            }));
+        }
+        fx.addAll(list);
+        return list;
+    }
+
+    private void vanish(List<BlockDisplay> list) {
+        fx.removeAll(list);
+        list.forEach(Entity::remove);
+    }
+
+    /** Rzuca kupke; homing = cel do gonienia albo null. */
+    private void fling(Location from, Vector velocity, Player homing, List<BlockDisplay> list,
+                       double dmg, int life, Set<UUID> hit) {
+        later(new BukkitRunnable() {
+            final Location pos = from.clone();
+            Vector vel = velocity.clone();
+            int t = 0;
+            @Override public void run() {
+                if (homing != null && homing.isOnline() && homing.getWorld().equals(pos.getWorld())) {
+                    Vector to = homing.getLocation().add(0, 1, 0).toVector().subtract(pos.toVector());
+                    if (to.lengthSquared() > 0.01)
+                        vel = vel.multiply(0.85).add(to.normalize().multiply(velocity.length() * 0.15));
+                }
+                pos.add(vel);
+                pos.setYaw(t * 28);
+                list.forEach(b -> b.teleport(pos));
+                pos.getWorld().spawnParticle(Particle.CHERRY_LEAVES, pos, 8, 0.5, 0.5, 0.5);
+                for (Player p : targets()) {
+                    if (p.getLocation().add(0, 1, 0).distanceSquared(pos) > 2.6 || !hit.add(p.getUniqueId())) continue;
+                    hurt(p, dmg);
+                    p.setVelocity(vel.clone().setY(0).multiply(0.8).setY(0.45));
+                    pos.getWorld().spawnParticle(Particle.EXPLOSION, pos, 2);
+                    pos.getWorld().playSound(pos, Sound.BLOCK_CHERRY_LEAVES_BREAK, 2, 0.6f);
+                    cancel();
+                    vanish(list);
+                    return;
+                }
+                if (++t > life) { cancel(); vanish(list); }
+            }
+        }, 0, 1);
+    }
+
     private void skill(int nr) {
-        castUntil = ticks + 40;
+        castUntil = ticks + 45;
         Location c = core.clone();
         World w = c.getWorld();
         String[] names = {"Tsunami Liści", "Wir Płatków", "Korzenie Sakury", "Deszcz Kwiatów", "Kula Sakury"};
         nearby().forEach(p -> p.sendActionBar(text("&d&lSakura Boss: &f" + names[nr])));
-        w.playSound(c, Sound.ENTITY_EVOKER_PREPARE_ATTACK, 2, 1.3f);
+        w.playSound(c, Sound.ENTITY_WARDEN_SONIC_CHARGE, 2, 1.2f);
         switch (nr) {
-            case 0 -> later(new BukkitRunnable() { // fala, przeskocz ja
-                double r = 1;
-                final Set<UUID> hit = new HashSet<>();
-                @Override public void run() {
-                    r += 0.7;
-                    for (double a = 0; a < Math.PI * 2; a += 0.6 / r) {
-                        Location l = c.clone().add(Math.cos(a) * r, 0.2, Math.sin(a) * r);
-                        w.spawnParticle(Particle.CHERRY_LEAVES, l, 3, 0.2, 0.8, 0.2);
-                        dust(l, Color.fromRGB(255, 120, 200), 1.8f, 1, 0.1);
-                    }
-                    for (Player p : targets()) {
-                        double dist = Math.hypot(p.getLocation().getX() - c.getX(), p.getLocation().getZ() - c.getZ());
-                        if (Math.abs(dist - r) < 1 && p.getLocation().getY() < c.getY() + 0.8 && hit.add(p.getUniqueId())) {
-                            hurt(p, 10);
-                            p.setVelocity(p.getLocation().toVector().subtract(c.toVector()).setY(0)
-                                    .normalize().multiply(1.4).setY(0.6));
+            case 0 -> { // trzy sciany z kupek lisci lecace w gracza
+                for (int wave = 0; wave < 3; wave++)
+                    after(15 + wave * 14, () -> {
+                        for (Player p : targets()) {
+                            Vector dir = p.getLocation().toVector().subtract(c.toVector()).setY(0);
+                            if (dir.lengthSquared() < 0.01) continue;
+                            dir.normalize();
+                            Vector side = new Vector(-dir.getZ(), 0, dir.getX());
+                            Set<UUID> hit = new HashSet<>();
+                            for (int i = -3; i <= 3; i++) {
+                                Location from = c.clone().add(side.clone().multiply(i * 1.2))
+                                        .add(0, 0.8 + (3 - Math.abs(i)) * 0.25, 0);
+                                fling(from, dir.clone().multiply(0.65), null,
+                                        clump(from, Material.CHERRY_LEAVES, 9, 0.6, 0.55f), 9, 40, hit);
+                            }
+                        }
+                        w.playSound(c, Sound.ENTITY_BREEZE_SHOOT, 3, 0.5f);
+                    });
+            }
+            case 1 -> { // wir, ktory przyciaga, a potem rozrzuca kupki
+                List<List<BlockDisplay>> ring = new ArrayList<>();
+                for (int i = 0; i < 12; i++) ring.add(clump(c, Material.CHERRY_LEAVES, 6, 0.45, 0.5f));
+                later(new BukkitRunnable() {
+                    int t = 0;
+                    @Override public void run() {
+                        t += 2;
+                        for (int i = 0; i < ring.size(); i++) {
+                            double a = t / 6.0 + i * Math.PI / 6, r = 9 - t / 10.0;
+                            Location l = c.clone().add(Math.cos(a) * r, 0.5 + (i % 4) * 0.8, Math.sin(a) * r);
+                            l.setYaw(t * 12);
+                            ring.get(i).forEach(b -> b.teleport(l));
+                            dust(l, Color.fromRGB(255, 60, 220), 2f, 2, 0.3);
+                        }
+                        for (Player p : targets()) {
+                            double dist = p.getLocation().distance(c);
+                            if (dist < 14 && dist > 2)
+                                p.setVelocity(p.getVelocity().add(c.toVector().subtract(p.getLocation().toVector())
+                                        .normalize().multiply(0.12)));
+                        }
+                        if (t < 60) return;
+                        cancel();
+                        w.spawnParticle(Particle.EXPLOSION_EMITTER, c.clone().add(0, 1, 0), 3);
+                        w.playSound(c, Sound.ENTITY_GENERIC_EXPLODE, 3, 0.8f);
+                        Set<UUID> hit = new HashSet<>();
+                        for (int i = 0; i < ring.size(); i++) {
+                            double a = i * Math.PI / 6;
+                            fling(c.clone().add(0, 1, 0), new Vector(Math.cos(a) * 0.8, 0, Math.sin(a) * 0.8),
+                                    null, ring.get(i), 14, 18, hit);
                         }
                     }
-                    if (r > 20) cancel();
-                }
-            }, 20, 2);
-            case 1 -> later(new BukkitRunnable() { // przyciaga i wybucha
-                int t = 0;
-                @Override public void run() {
-                    t += 2;
-                    for (int i = 0; i < 20; i++) {
-                        double a = t / 6.0 + i * 0.6, r = 9 - i * 0.4;
-                        dust(c.clone().add(Math.cos(a) * r, i * 0.2, Math.sin(a) * r),
-                                Color.fromRGB(255, 90, 210), 1.6f, 1, 0);
-                    }
-                    for (Player p : targets()) {
-                        double dist = p.getLocation().distance(c);
-                        if (dist < 14 && dist > 2)
-                            p.setVelocity(p.getVelocity().add(c.toVector().subtract(p.getLocation().toVector())
-                                    .normalize().multiply(0.12)));
-                    }
-                    if (t >= 60) {
-                        w.spawnParticle(Particle.EXPLOSION_EMITTER, c.clone().add(0, 1, 0), 2);
-                        w.playSound(c, Sound.ENTITY_GENERIC_EXPLODE, 2, 1);
-                        for (Player p : targets()) if (p.getLocation().distance(c) < 5) hurt(p, 14);
-                        cancel();
-                    }
-                }
-            }, 0, 2);
+                }, 0, 2);
+            }
             case 2 -> targets().forEach(p -> zone(p.getLocation(), 2, 25, l -> {
-                for (double y = 0; y < 3; y += 0.3) dust(l.clone().add(0, y, 0), Color.fromRGB(110, 40, 60), 2f, 4, 0.4);
+                List<BlockDisplay> roots = new ArrayList<>();
+                for (int i = 0; i < 7; i++) {
+                    Location at = l.clone().add(random.nextDouble(-1.3, 1.3), 0, random.nextDouble(-1.3, 1.3));
+                    at.setYaw(0);
+                    at.setPitch(0);
+                    float h = (float) random.nextDouble(2, 3.8);
+                    BlockDisplay b = w.spawn(at, BlockDisplay.class, e -> {
+                        e.setBlock(Material.CRIMSON_STEM.createBlockData());
+                        e.setPersistent(false);
+                        e.setTransformation(new Transformation(new Vector3f(-0.2f, 0, -0.2f), new Quaternionf(),
+                                new Vector3f(0.4f, 0.01f, 0.4f), new Quaternionf()));
+                    });
+                    after(2, () -> {
+                        b.setInterpolationDelay(0);
+                        b.setInterpolationDuration(4);
+                        b.setTransformation(new Transformation(new Vector3f(-0.2f, 0, -0.2f), new Quaternionf(),
+                                new Vector3f(0.4f, h, 0.4f), new Quaternionf()));
+                    });
+                    roots.add(b);
+                }
+                fx.addAll(roots);
+                w.playSound(l, Sound.BLOCK_ROOTS_BREAK, 3, 0.5f);
+                after(30, () -> vanish(roots));
             }, 8, new Vector(0, 1.1, 0)));
-            case 3 -> {
+            case 3 -> { // kupki spadajace z nieba
                 for (int i = 0; i < 14; i++) {
                     Location l = c.clone().add(random.nextDouble(-12, 12), 0, random.nextDouble(-12, 12));
-                    zone(l, 2.5, 25 + i * 3, x -> {
-                        for (double y = 0; y < 8; y += 0.5) w.spawnParticle(Particle.CHERRY_LEAVES, x.clone().add(0, y, 0), 3, 0.3, 0.2, 0.3);
-                        w.spawnParticle(Particle.EXPLOSION, x, 1);
+                    if (i < targets().size()) l = targets().get(i).getLocation();
+                    final Location spot = l;
+                    int delay = 30 + i * 3;
+                    zone(spot, 2.5, delay, x -> {
+                        w.spawnParticle(Particle.EXPLOSION, x, 3, 1, 0.2, 1);
+                        w.spawnParticle(Particle.CHERRY_LEAVES, x.clone().add(0, 1, 0), 60, 1.5, 0.5, 1.5);
+                        w.playSound(x, Sound.ENTITY_GENERIC_EXPLODE, 1, 1.4f);
                     }, 9, null);
+                    after(delay - 16, () -> {
+                        Location from = spot.clone().add(0, 14, 0);
+                        fling(from, new Vector(0, -0.9, 0), null,
+                                clump(from, Material.CHERRY_LEAVES, 12, 0.7, 0.6f), 9, 15, new HashSet<>());
+                    });
                 }
             }
-            default -> targets().forEach(p -> later(new BukkitRunnable() { // samonaprowadzajaca kula
-                final Location orb = c.clone().add(0, 2.5, 0);
-                int t = 0;
-                @Override public void run() {
-                    if (!p.isOnline() || p.isDead() || !p.getWorld().equals(w) || ++t > 70) { cancel(); return; }
-                    Vector d = p.getLocation().add(0, 1, 0).toVector().subtract(orb.toVector());
-                    if (d.length() < 1.2) { hurt(p, 11); w.spawnParticle(Particle.EXPLOSION, orb, 1); cancel(); return; }
-                    orb.add(d.normalize().multiply(0.45));
-                    dust(orb, Color.fromRGB(255, 60, 220), 2.5f, 12, 0.2);
-                }
-            }, 15, 1));
+            default -> targets().forEach(p -> after(20, () -> { // wielka kula goniaca gracza
+                Location from = c.clone().add(0, 4, 0);
+                List<BlockDisplay> orb = clump(from, Material.PEARLESCENT_FROGLIGHT, 8, 0.3, 0.6f);
+                orb.addAll(clump(from, Material.CHERRY_LEAVES, 14, 0.9, 0.45f));
+                Vector dir = p.getLocation().toVector().subtract(from.toVector());
+                if (dir.lengthSquared() > 0.01)
+                    fling(from, dir.normalize().multiply(0.5), p, orb, 13, 70, new HashSet<>());
+                else vanish(orb);
+            }));
         }
     }
 
@@ -509,6 +649,8 @@ public class BosySakura extends JavaPlugin implements Listener {
         if (hitbox == null) return;
         tasks.forEach(BukkitTask::cancel);
         tasks.clear();
+        fx.forEach(Entity::remove);
+        fx.clear();
         later(new BukkitRunnable() {
             int t = 0;
             @Override public void run() {
@@ -561,53 +703,58 @@ public class BosySakura extends JavaPlugin implements Listener {
         msg(e.getPlayer(), "Zapisano drop dla TOP " + m.top + ".");
     }
 
-    // ---------- topka po lewej stronie ekranu ----------
-    private void hud() {
+    // ---------- topka w miejscu scoreboardu BosyBoard ----------
+    private void boards() {
         List<Player> near = hitbox == null ? List.of() : nearby();
-        huds.entrySet().removeIf(en -> {
-            Player p = Bukkit.getPlayer(en.getKey());
-            if (p != null && near.contains(p)) return false;
-            en.getValue().remove();
-            return true;
-        });
+        for (UUID id : new ArrayList<>(sidebar)) {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || !near.contains(p)) hideBoard(id);
+        }
         if (near.isEmpty()) return;
         List<Map.Entry<UUID, Double>> top = ranking();
-        float x = (float) getConfig().getDouble("hud.x", -1.6), y = (float) getConfig().getDouble("hud.y", 0),
-                z = (float) getConfig().getDouble("hud.odleglosc", 2), size = (float) getConfig().getDouble("hud.rozmiar", 0.4);
         for (Player p : near) {
-            Location eye = p.getEyeLocation();
-            eye.setYaw(0);
-            eye.setPitch(0);
-            TextDisplay d = huds.get(p.getUniqueId());
-            if (d == null || !d.isValid()) {
-                d = p.getWorld().spawn(eye, TextDisplay.class, t -> {
-                    t.setPersistent(false);
-                    t.setVisibleByDefault(false);
-                    t.setBillboard(Display.Billboard.CENTER);
-                    t.setAlignment(TextDisplay.TextAlignment.LEFT);
-                    t.setSeeThrough(true);
-                    t.setTeleportDuration(1);
-                    t.setBrightness(new Display.Brightness(15, 15));
-                    t.setTransformation(new Transformation(new Vector3f(x, y, -z), new Quaternionf(),
-                            new Vector3f(size), new Quaternionf()));
-                });
-                p.showEntity(this, d);
-                huds.put(p.getUniqueId(), d);
+            // dokladamy wlasny objective do tablicy BosyBoard, zeby go nie nadpisywal
+            Scoreboard board = p.getScoreboard();
+            if (board == Bukkit.getScoreboardManager().getMainScoreboard()) {
+                board = Bukkit.getScoreboardManager().getNewScoreboard();
+                p.setScoreboard(board);
             }
-            StringBuilder sb = new StringBuilder("&d&l✿ TOPKA BOSSA ✿");
-            for (int i = 0; i < Math.min(5, top.size()); i++)
-                sb.append("\n&d").append(i + 1).append(". &f").append(name(top.get(i).getKey()))
-                        .append(" &7").append(top.get(i).getValue().intValue());
-            sb.append("\n\n&7Twoje dmg: &d").append(damage.getOrDefault(p.getUniqueId(), 0.0).intValue());
-            d.text(text(sb.toString()));
-            d.teleport(eye);
+            Objective o = board.getObjective("sakura");
+            if (o == null) {
+                o = board.registerNewObjective("sakura", Criteria.DUMMY, text("&d&l✿ TOPKA BOSSA ✿"));
+                o.numberFormat(NumberFormat.blank());
+            }
+            if (o.getDisplaySlot() != DisplaySlot.SIDEBAR) o.setDisplaySlot(DisplaySlot.SIDEBAR);
+            List<String> lines = new ArrayList<>();
+            lines.add("&7 ");
+            for (int i = 0; i < 5; i++)
+                lines.add(i < top.size()
+                        ? "&d" + (i + 1) + ". &f" + name(top.get(i).getKey()) + " &7" + top.get(i).getValue().intValue()
+                        : "&8" + (i + 1) + ". ---");
+            lines.add("&7  ");
+            lines.add("&7Twoje dmg: &d" + damage.getOrDefault(p.getUniqueId(), 0.0).intValue());
+            for (int i = 0; i < lines.size(); i++) {
+                Score score = o.getScore("sak" + i);
+                score.setScore(lines.size() - i);
+                score.customName(text(lines.get(i)));
+            }
+            sidebar.add(p.getUniqueId());
         }
+    }
+
+    private void hideBoard(UUID id) {
+        sidebar.remove(id);
+        Player p = Bukkit.getPlayer(id);
+        if (p == null) return;
+        Objective o = p.getScoreboard().getObjective("sakura");
+        if (o != null) o.unregister();
+        Objective bosy = p.getScoreboard().getObjective("bosy");
+        if (bosy != null) bosy.setDisplaySlot(DisplaySlot.SIDEBAR);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
-        TextDisplay d = huds.remove(e.getPlayer().getUniqueId());
-        if (d != null) d.remove();
+        hideBoard(e.getPlayer().getUniqueId());
         if (bar != null) bar.removePlayer(e.getPlayer());
     }
 
