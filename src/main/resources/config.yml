@@ -1,10 +1,12 @@
-hp: 20000
+hp: 10000
 promien-areny: 30
 mnoznik-obrazen: 1.0
 strefa-czasowa: Europe/Warsaw
 godziny: []
-cutscenka:          # czas w tickach (20 = 1 sekunda)
-  promien-w-gore: 50
-  po-dachu: 50
-  po-filarach: 40
-  po-ziemi: 50
+cutscenka:
+  grubosc-filara: 1.8   # promien owijania LEDow wokol filara
+hud:                    # pozycja topki na ekranie
+  x: -1.6               # mniejsza liczba = bardziej w lewo
+  y: 0.0
+  odleglosc: 2.0
+  rozmiar: 0.4
