@@ -62,7 +62,7 @@ class Model {
             limb(arm, WOOD, s * .7f, 2.65f, 0, s * 1.35f, 2.05f, .1f, .42f);
             limb(arm, DARK, s * 1.35f, 2.05f, .1f, s * 1.8f, 1.45f, .4f, .3f);
             box(arm, PLANK, s * 1.82, 1.35, .45, .36, .32, .34);
-            for (int f = -1; f <= 1; f++)
+            for (int f = -1; f <= 1 && s < 0; f++)
                 limb(arm, LOG, s * 1.83f + f * .13f, 1.25f, .5f, s * 1.98f + f * .28f, .55f, .9f, .08f);
             for (int k = -1; k <= 1; k += 2) { // kajdan
                 box(arm, PLANK, s * 1.76 + k * .24, 1.56, .38, .1, .22, .58);
@@ -72,13 +72,17 @@ class Model {
                 add(s < 0 ? G.CHAIN_L : G.CHAIN_R, i % 2 == 0 ? Material.PINK_CONCRETE : PLANK,
                         new Vector3f(0, i, 0), new Vector3f(.16f, .28f, .07f), new Quaternionf(), true);
         }
-        // wlocznia
-        limb(G.SPEAR, LOG, 1.92f, .1f, .55f, 1.92f, 4.5f, .55f, .14f);
-        glow(G.SPEAR, GLOW, 1.92, 5.0, .55, .18, .95, .1);
-        limb(G.SPEAR, PLANK, 1.92f, 4.45f, .55f, 1.52f, 5.15f, .55f, .12f);
-        limb(G.SPEAR, PLANK, 1.92f, 4.45f, .55f, 2.32f, 5.15f, .55f, .12f);
-        box(G.SPEAR, LEAF, 1.72, 4.45, .55, .34, .34, .34);
-        box(G.SPEAR, LEAF, 2.12, 4.4, .55, .3, .3, .3);
+        // wlocznia w zacisnietej dloni
+        limb(G.SPEAR, LOG, 1.82f, .1f, .45f, 1.82f, 4.5f, .45f, .14f);
+        glow(G.SPEAR, GLOW, 1.82, 5.0, .45, .18, .95, .1);
+        limb(G.SPEAR, PLANK, 1.82f, 4.45f, .45f, 1.42f, 5.15f, .45f, .12f);
+        limb(G.SPEAR, PLANK, 1.82f, 4.45f, .45f, 2.22f, 5.15f, .45f, .12f);
+        box(G.SPEAR, LEAF, 1.62, 4.45, .45, .34, .34, .34);
+        box(G.SPEAR, LEAF, 2.02, 4.4, .45, .3, .3, .3);
+        for (int f = -1; f <= 1; f++) { // palce owiniete wokol drzewca
+            box(G.SPEAR, PLANK, 1.82, 1.35 + f * .11, .6, .34, .09, .1);
+            box(G.SPEAR, PLANK, 1.96, 1.35 + f * .11, .47, .1, .09, .3);
+        }
         // glowa
         box(G.HEAD, PLANK, 0, 3.32, .02, .86, .7, .74);
         box(G.HEAD, SHADOW, -.21, 3.37, .39, .3, .22, .06);
@@ -206,7 +210,7 @@ class Model {
             else if (strike && s > 0) q.rotateY(-1.5f).rotateX(-.9f);
             else q.rotateZ(s * breathe * .15f).rotateX(walking ? (float) Math.sin(t / 3.0) * s * .45f : 0);
             q.slerp(new Quaternionf().rotateZ(s * 1.85f), kneel);
-            q.rotateZ(s * jerk * (float) Math.sin(t * 1.1 + i) * .35f);
+            q.rotateZ(-s * jerk * .25f);
             arms[i] = q;
             Vector3f w = around(new Vector3f(s * 1.8f, 1.5f, .42f), new Vector3f(s * .7f, 2.65f, 0), q);
             wristNow[i] = around(w, hip, lean).add(0, drop, 0);
@@ -231,11 +235,12 @@ class Model {
                 set(p, c, new Quaternionf().rotateY((i % 2) * 1.57f), p.size);
                 continue;
             }
-            if (p.g == G.SPEAR) { // trzymana pionowo; na kolanach wbita obok
-                Vector3f rest = new Vector3f(1.8f, 1.5f, .42f);
-                Quaternionf q = new Quaternionf().rotateX(strike ? 1.1f : 0).slerp(new Quaternionf().rotateZ(-.35f), kneel);
-                Vector3f shift = new Vector3f(wristNow[1]).sub(rest).lerp(new Vector3f(1.2f, -.4f, 0), kneel);
-                set(p, around(p.c, rest, q).add(shift), new Quaternionf(q).mul(p.rot), p.size);
+            if (p.g == G.SPEAR) { // chwyt zawsze w srodku dloni
+                Vector3f rest = new Vector3f(1.82f, 1.35f, .45f);
+                Vector3f palm = around(rest, new Vector3f(.7f, 2.65f, 0), arms[1]);
+                palm = around(palm, hip, lean).add(0, drop, 0);
+                Quaternionf q = new Quaternionf().rotateX(strike ? 1.0f : cast ? .25f : .06f);
+                set(p, around(p.c, rest, q).add(palm.sub(rest)), new Quaternionf(q).mul(p.rot), p.size);
                 continue;
             }
             Vector3f pivot = new Vector3f();
@@ -265,7 +270,7 @@ class Model {
                     if (struggle >= 0) q.rotateY((float) Math.sin(t / 3.0) * .45f).rotateX(-.3f);
                     else q.rotateY((float) Math.sin(t / 18.0) * .2f * (1 - kneel))
                             .rotateX(cast ? -.35f : breathe * .05f + .55f * kneel);
-                    q.rotateY(jerk * (float) Math.sin(t * .7) * .4f).rotateX(-jerk * .5f);
+                    q.rotateX(-jerk * .45f);
                     if (p.g == G.JAW) q.rotateX(jerk * .5f + (cast || strike || struggle >= 0 ? .55f : .08f + Math.abs(breathe) * .08f));
                 }
                 case PETAL -> q.rotateY(t / (cast ? 4.0f : 12.0f));
@@ -288,6 +293,18 @@ class Model {
 
     /** Nadgarstek w swiecie: 0 = lewy, 1 = prawy. */
     Location wrist(Location base, int side) { return toWorld(base, wrists[side]); }
+
+    /** Miejsce chwytu wloczni w prawej dloni. */
+    Location grip(Location base) { return wrist(base, 1); }
+
+    /** Usuwa wlocznie z modelu (zostala wyrzucona). */
+    void dropSpear() {
+        parts.removeIf(p -> {
+            if (p.g != G.SPEAR) return false;
+            p.e.remove();
+            return true;
+        });
+    }
 
     void move(Location to) {
         Location l = to.clone();

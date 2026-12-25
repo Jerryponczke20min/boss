@@ -4,6 +4,6 @@ mnoznik-obrazen: 1.0
 strefa-czasowa: Europe/Warsaw
 godziny: []
 czas-na-bossa-min: 15   # po tylu minutach niepokonany znika
-kleczenie-min: 2        # tyle kleczy po pokonaniu
+final-sekundy: 60       # dlugosc sceny po pokonaniu
 cutscenka:
   grubosc-filara: 1.8   # promien owijania LEDow wokol filara
