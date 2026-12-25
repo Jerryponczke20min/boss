@@ -29,7 +29,8 @@ class Spear {
         parts.add(at.getWorld().spawn(at, BlockDisplay.class, d -> {
             d.setBlock(m.createBlockData());
             d.setPersistent(false);
-            d.setTeleportDuration(2);
+            d.setTeleportDuration(1);
+            d.setInterpolationDuration(1);
             d.setViewRange(4);
             d.setBrightness(new Display.Brightness(15, 15));
         }));
@@ -45,6 +46,7 @@ class Spear {
             Vector3f size = new Vector3f(s[2], s[3], s[2]).mul(Model.S);
             Vector3f corner = new Vector3f(s[0], s[1], 0).mul(Model.S).rotate(rot)
                     .sub(new Vector3f(size).mul(.5f).rotate(rot));
+            parts.get(i).setInterpolationDelay(0);
             parts.get(i).setTransformation(new Transformation(corner, rot, size, new Quaternionf()));
             parts.get(i).teleport(l);
         }

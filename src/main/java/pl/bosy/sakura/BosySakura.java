@@ -246,7 +246,7 @@ public class BosySakura extends JavaPlugin implements Listener {
                         double ang = Math.PI * i / 3;
                         w.strikeLightningEffect(ground.clone().add(Math.cos(ang) * 8, 0, Math.sin(ang) * 8));
                     }
-                    breakGround(s);
+                    breakGround(s, 6, 3);
                     emerge = ground.clone();
                     Player first = targets().stream().findFirst().orElse(null);
                     if (first != null) {
@@ -272,7 +272,7 @@ public class BosySakura extends JavaPlugin implements Listener {
                 }
                 moveDebris();
                 if (t > 215 && rising != null) breakFree(t, rising, emerge);
-                if (++t > 450) { // wszystko wraca do normy
+                if (++t > 480) { // wszystko wraca do normy
                     cancel();
                     restoreArena();
                     spawnBoss(emerge);
@@ -283,12 +283,15 @@ public class BosySakura extends JavaPlugin implements Listener {
     }
 
     private void moveDebris() {
-        for (Debris d : debris) {
+        debris.removeIf(d -> {
             d.vel.setY(d.vel.getY() - 0.035);
             d.pos.add(d.vel);
             d.pos.setYaw(d.pos.getYaw() + 17); // obracaja sie w locie
             d.e.teleport(d.pos);
-        }
+            if (d.vel.getY() > -1.6) return false;
+            d.e.remove();
+            return true;
+        });
     }
 
     // lancuchy trzymajace bossa w ziemi: punkty zaczepienia wzgledem bossa (x, z)
@@ -303,11 +306,11 @@ public class BosySakura extends JavaPlugin implements Listener {
         World w = emerge.getWorld();
         double off;
         float struggle = -1;
-        if (t < 260) off = -10 + (t - 215) / 45.0 * 5;
+        if (t < 260) off = -10 + ease(t, 215, 260) * 12;
         else if (t < 370) {
-            off = -5 + (t - 260) / 110.0 * 1.2 + Math.sin(t * 0.9) * 0.3;
+            off = 2 + (t - 260) / 110.0 * 3 + Math.sin(t * 0.35) * 0.5;
             struggle = (t - 260) / 110f;
-        } else off = Math.min(0, -3.8 + (t - 370) / 35.0 * 3.8);
+        } else off = 5 + ease(t, 370, 400) * 5 - ease(t, 425, 470) * 10;
         Location pos = emerge.clone().add(0, off, 0);
         if (t % 2 == 0) {
             m.move(pos);
@@ -363,34 +366,35 @@ public class BosySakura extends JavaPlugin implements Listener {
     }
 
     /** Dziura tylko po stronie klienta - mapa nie jest niszczona. */
-    private void breakGround(Location s) {
-        World w = s.getWorld();
-        int floor = s.getBlockY() - 1;
-        for (int x = -6; x <= 6; x++)
-            for (int z = -6; z <= 6; z++) {
-                if (x * x + z * z > 36) continue;
-                for (int y = floor - 1; y <= floor; y++) {
-                    Block b = w.getBlockAt(s.getBlockX() + x, y, s.getBlockZ() + z);
-                    if (b.getType().isAir()) continue;
+    private void breakGround(Location center, int radius, int depth) {
+        World w = center.getWorld();
+        int floor = center.getBlockY() - 1;
+        int bottom = Math.max(w.getMinHeight() + 1, floor - depth);
+        for (int x = -radius; x <= radius; x++)
+            for (int z = -radius; z <= radius; z++) {
+                if (x * x + z * z > radius * radius + 1) continue;
+                for (int y = floor; y >= bottom; y--) {
+                    Block b = w.getBlockAt(center.getBlockX() + x, y, center.getBlockZ() + z);
+                    boolean last = y == bottom && depth > 5; // czarne dno glebokiej dziury
+                    if (b.getType().isAir() && !last) continue;
                     faked.add(b.getLocation());
-                    nearby().forEach(p -> p.sendBlockChange(b.getLocation(), Material.AIR.createBlockData()));
-                    if (y != floor) continue;
-                    for (int copy = 0; copy < 2; copy++) {
+                    var data = (last ? Material.BLACK_CONCRETE : Material.AIR).createBlockData();
+                    nearby().forEach(p -> p.sendBlockChange(b.getLocation(), data));
+                    if (y != floor || random.nextInt(3) == 0) continue;
                     Debris d = new Debris();
                     d.pos = b.getLocation().add(0, 1, 0);
-                    d.vel = new Vector(x * 0.08 + random.nextDouble(-0.15, 0.15), random.nextDouble(0.4, 1.1),
-                            z * 0.08 + random.nextDouble(-0.15, 0.15));
-                    float size = (float) random.nextDouble(0.3, 1.1);
+                    d.vel = new Vector(x * 0.06 + random.nextDouble(-0.15, 0.15), random.nextDouble(0.5, 1.2),
+                            z * 0.06 + random.nextDouble(-0.15, 0.15));
+                    float size = (float) random.nextDouble(0.5, 1.3);
                     d.e = w.spawn(d.pos, BlockDisplay.class, e -> {
                         e.setBlock(b.getBlockData());
                         e.setPersistent(false);
                         e.setTeleportDuration(2);
                         e.setTransformation(new Transformation(new Vector3f(-size / 2),
-                                new Quaternionf().rotateXYZ(random.nextFloat() * 6, random.nextFloat() * 6, random.nextFloat() * 6),
+                                new Quaternionf().rotateXYZ(random.nextFloat() * 6, random.nextFloat() * 6, 0),
                                 new Vector3f(size), new Quaternionf()));
                     });
                     debris.add(d);
-                    }
                 }
             }
     }
@@ -792,87 +796,102 @@ public class BosySakura extends JavaPlugin implements Listener {
                     .rotateAroundY(Math.toRadians(core.getYaw()));
             side[i] = v.getX() < 0 ? 0 : 1;
         }
-        // caly final trwa tyle sekund, z czego reka zajmuje ostatnie 25 s
-        int hang = Math.max(300, getConfig().getInt("final-sekundy", 60) * 20 - 500);
+        // caly final trwa tyle sekund, z czego reka zajmuje ostatnie 34 s
+        int hang = Math.max(320, getConfig().getInt("final-sekundy", 60) * 20 - 680);
+        final double height = getConfig().getDouble("wysokosc-wiszenia", 7);
 
-        // gdzie wbije sie wlocznia: przed bossem
         Vector front = new Vector(0, 0, 1).rotateAroundY(Math.toRadians(-core.getYaw()));
-        Location far = core.clone().add(front.clone().multiply(14));
-        final Location target = hasArena() && !inArena(far, -1) ? core.clone().add(front.clone().multiply(7)) : far;
-        final Vector3f stuck = new Vector3f((float) front.getX() * .35f, -1, (float) front.getZ() * .35f).normalize();
+        Location far = core.clone().add(front.clone().multiply(16));
+        final Location target = hasArena() && !inArena(far, -1) ? core.clone().add(front.clone().multiply(9)) : far;
         model.jerk = 0;
         model.move(core);
 
         later(new BukkitRunnable() {
             int t = 0;
-            Location from, landing;
+            Location from, end;
+            Vector flight;
             @Override public void run() {
-                t += 2;
+                t += 1;
                 World w = core.getWorld();
-                // 1. zamach i rzut wlocznia
-                if (t <= 30) model.animate(t, 0, false, t < 20, t >= 20, -1);
-                if (t == 30) {
+                // 1. zamach (reka do tylu), wyrzut, lot po luku, wbicie z drganiem
+                if (t <= 30) {
+                    model.throwAngle = (float) (-1.3 * ease(t, 0, 20) + 2.7 * ease(t, 22, 29));
+                    if (t % 2 == 0) model.animate(t, 0, false, false, false, -1);
+                    if (t == 8) w.playSound(core, Sound.ENTITY_WARDEN_ANGRY, 3, 0.6f);
+                }
+                if (t == 28) {
                     from = model.grip(core);
-                    landing = target.clone().add(-stuck.x * 7, -stuck.y * 7, -stuck.z * 7);
+                    Vector guess = target.toVector().add(new Vector(0, 6, 0)).subtract(from.toVector());
+                    Vector stick = guess.clone().add(new Vector(0, -16, 0)).normalize();
+                    end = target.clone().subtract(stick.multiply(7));
+                    flight = end.toVector().subtract(from.toVector());
                     model.dropSpear();
                     spear = new Spear(from);
                     w.playSound(core, Sound.ITEM_TRIDENT_THROW, 4, 0.6f);
+                    w.playSound(core, Sound.ITEM_TRIDENT_RIPTIDE_3, 3, 0.7f);
                 }
-                if (t >= 30 && t <= 60) {
-                    double f = (t - 30) / 30.0;
-                    Vector d = landing.toVector().subtract(from.toVector()).multiply(f);
-                    Location at = from.clone().add(d).add(0, Math.sin(Math.PI * f) * 6, 0);
-                    Vector3f aim = new Vector3f((float) front.getX(), (float) (0.8 - 1.8 * f), (float) front.getZ());
-                    spear.update(at, f >= 1 ? stuck : aim);
-                    w.spawnParticle(Particle.CHERRY_LEAVES, at, 20, 0.5, 0.5, 0.5);
+                if (t >= 28 && t <= 74) {
+                    double f = Math.min(1, (t - 28) / 18.0);
+                    Location at = from.clone().add(flight.clone().multiply(f)).add(0, 16 * f * (1 - f), 0);
+                    // ostrze zawsze w kierunku lotu
+                    Vector tangent = flight.clone().add(new Vector(0, 16 * (1 - 2 * f), 0)).normalize();
+                    double wobble = f < 1 ? 0 : Math.sin((t - 46) * 1.4) * 0.09 * Math.max(0, 1 - (t - 46) / 28.0);
+                    spear.update(at, new Vector3f((float) (tangent.getX() + wobble), (float) tangent.getY(),
+                            (float) tangent.getZ()));
+                    if (f < 1) w.spawnParticle(Particle.END_ROD, at, 6, 0.1, 0.1, 0.1, 0.01, null, true);
                 }
-                if (t == 60) {
+                if (t == 46) {
                     w.playSound(target, Sound.ITEM_TRIDENT_HIT_GROUND, 4, 0.5f);
                     w.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, 3, 0.8f);
                     w.spawnParticle(Particle.EXPLOSION_EMITTER, target, 3, 1, 0.3, 1, 0, null, true);
+                    w.spawnParticle(Particle.BLOCK, target, 120, 1.5, 0.5, 1.5,
+                            target.clone().subtract(0, 1, 0).getBlock().getBlockData());
                     igniteAround(target);
                 }
-                if (t > 60 && t % 4 == 0) burn(target);
+                if (t > 46 && t % 4 == 0) burn(target);
+                moveDebris();
+                if (t % 2 != 0) return;
 
-                // 2. pada na kolana
+                // 2. pada na kolana, 3. lancuchy spadaja i wciagaja go w gore
+                if (t == 32) model.throwAngle = Float.NaN;
                 float kneel = Math.max(0, Math.min(1, (t - 50) / 50f));
-                int phase = t % 160; // co 8 sekund jedno mocne, plynne szarpniecie
-                boolean yank = t > 180 && phase < 40;
+                double up = height * ease(t, 165, 230);
+                Location pos = core.clone().add(0, up + (up >= height ? Math.sin(t / 20.0) * 0.25 : 0), 0);
+                int phase = t % 160;
+                boolean yank = t > 240 && phase < 40;
                 if (t > 30) {
                     model.jerk = yank ? (float) Math.pow(Math.sin(Math.PI * phase / 40.0), 2) : 0;
+                    model.move(pos);
                     model.animate(t, kneel, false, false, false, -1);
                 }
                 if (yank && phase == 8) groan();
-
-                // 3. lancuchy spadaja i go trzymaja
                 if (t == 100) {
-                    anchors.forEach(a -> chains.add(new Chain(a, a.clone().subtract(0, 2, 0))));
+                    for (int i = 0; i < anchors.size(); i++)
+                        chains.add(new Chain(anchors.get(i), model.wrist(core.clone().add(0, height, 0), side[i])));
                     w.playSound(core, Sound.ENTITY_WARDEN_DEATH, 4, 0.8f);
                 }
-                if (t > 100 && (t <= 160 || yank || t % 10 == 0)) {
-                    double f = Math.min(1, (t - 100) / 50.0);
+                if (t > 100) {
+                    double f = ease(t, 100, 150);
                     for (int i = 0; i < chains.size(); i++) {
                         Location top = anchors.get(i);
-                        Vector d = model.wrist(core, side[i]).toVector().subtract(top.toVector()).multiply(f);
+                        Vector d = model.wrist(pos, side[i]).toVector().subtract(top.toVector()).multiply(f);
                         chains.get(i).set(top, top.clone().add(d));
                     }
                 }
-                if (t == 150) {
+                if (t == 150 || t == 166) {
                     w.playSound(core, Sound.BLOCK_ANVIL_LAND, 4, 0.7f);
                     w.playSound(core, Sound.BLOCK_CHAIN_PLACE, 4, 0.5f);
                 }
                 if (t > 150 && t % 6 == 0) {
-                    drip(model.wrist(core, 0));
-                    drip(model.wrist(core, 1));
-                    for (Chain c : chains)
-                        if (!c.links.isEmpty()) drip(c.links.get(random.nextInt(c.links.size())).getLocation());
+                    drip(model.wrist(pos, 0));
+                    drip(model.wrist(pos, 1));
                 }
                 if (t >= hang) {
                     cancel();
-                    takeByHand(target);
+                    takeByHand(target, anchors, side, height);
                 }
             }
-        }, 0, 2);
+        }, 0, 1);
     }
 
     /** Ogien tylko po stronie klienta - niczego nie niszczy. */
@@ -914,12 +933,11 @@ public class BosySakura extends JavaPlugin implements Listener {
         return f * f * (3 - 2 * f);
     }
 
-    // 25 s: reka wylazi, krazy i oglada, rozbija podloge, chwyta, podnosi i wciaga pod ziemie
-    private void takeByHand(Location fire) {
-        final double orbit = 12;
-        Location start = core.clone().add(orbit, 0, 0);
-        breakGround(start);
-        hand = new Hand(start.clone().subtract(0, 14, 0));
+    // reka wylazi, krazy, wali piescia w podloge, lapie, silowanie i wciagniecie
+    private void takeByHand(Location fire, List<Location> anchors, int[] side, double height) {
+        Location start = core.clone().add(12, 0, 0);
+        breakGround(start, 4, 4);
+        hand = new Hand(start.clone().subtract(0, 16, 0));
         core.getWorld().playSound(start, Sound.ENTITY_WARDEN_EMERGE, 4, 0.5f);
         core.getWorld().playSound(start, Sound.ENTITY_GENERIC_EXPLODE, 4, 0.5f);
         later(new BukkitRunnable() {
@@ -927,67 +945,115 @@ public class BosySakura extends JavaPlugin implements Listener {
             @Override public void run() {
                 t += 2;
                 World w = core.getWorld();
-                double angle = ease(t, 90, 280) * Math.PI * 2;
-                double dist = orbit;
-                double y = -12 + ease(t, 0, 90) * 17; // wylazi wysoko razem z przedramieniem
+                double angle = ease(t, 90, 240) * Math.PI * 2;
+                double dist = 12 + 6 * ease(t, 240, 290) - 14.4 * ease(t, 390, 420);
+                double y = -16 + 21 * ease(t, 0, 90);
                 float curl = 0.15f, wiggle = (float) Math.sin(t / 8.0) * 0.18f;
-
-                // rozbija piescia podloge
-                if (t > 280) {
-                    y = 5 + ease(t, 280, 310) * 4 - ease(t, 312, 320) * 9 + ease(t, 334, 360) * 2;
-                    dist = orbit - 3 * ease(t, 280, 310);
-                    curl = (float) (ease(t, 286, 305) - ease(t, 334, 360));
+                // zamach ramieniem i uderzenie piescia
+                float tilt = (float) (-0.45 * ease(t, 270, 304) + 2.1 * ease(t, 308, 318) - 1.65 * ease(t, 356, 390));
+                if (t > 260 && t < 390) {
+                    curl = (float) (ease(t, 262, 292) - ease(t, 360, 385));
                     wiggle = 0;
                 }
-                // atak: doskok, zacisniecie, podniesienie, wciagniecie
-                double lift = 0, down = 0;
-                if (t >= 370) {
-                    dist = 9 - 5.6 * ease(t, 370, 384);
-                    y = 7 - 6 * ease(t, 370, 384);
-                    curl = (float) ease(t, 382, 396);
-                    lift = 5 * ease(t, 400, 430);
-                    down = 22 * ease(t, 445, 490);
-                    y += lift - down;
+                double bossY = height;
+                float fight = 0;
+                if (t >= 390) {
+                    y = 5 + (height - 4) * ease(t, 390, 420);
+                    curl = (float) ease(t, 420, 434);
+                    wiggle = 0;
+                }
+                if (t >= 434) {
+                    fight = 1;
+                    // trzy szarpniecia: reka ciagnie w dol, boss wyrywa sie w gore
+                    double pull = 0;
+                    if (t < 560) {
+                        int tug = (t - 434) / 42;
+                        double f = ((t - 434) % 42) / 42.0;
+                        pull = tug * 1.2 + (f < 0.6 ? 4 * Math.sin(f / 0.6 * Math.PI / 2)
+                                : 4 - 2.8 * (f - 0.6) / 0.4);
+                    } else {
+                        pull = 3.6 - 3 * ease(t, 560, 590) + 32 * ease(t, 600, 660);
+                        if (t > 600) fight = 0.6f;
+                    }
+                    y -= pull;
+                    bossY -= pull;
                 }
                 Location at = core.clone().add(Math.cos(angle) * dist, y, Math.sin(angle) * dist);
-                at.setPitch(0);
-                at.setYaw((float) Math.toDegrees(Math.atan2(Math.cos(angle), -Math.sin(angle)))); // wnetrze dloni do bossa
-                hand.update(at, curl, wiggle);
+                float yaw = (float) Math.atan2(-Math.cos(angle), -Math.sin(angle)); // wnetrze dloni do bossa
+                hand.update(at, yaw, curl, wiggle, tilt);
                 moveDebris();
                 burn(fire);
 
+                Location pos = core.clone().add(0, bossY, 0);
+                model.jerk = 0;
+                model.fight = t >= 280 && t < 390 ? 0.35f : fight;
+                model.move(pos);
+                model.animate(t, 1, false, false, false, -1);
+                // lancuchy napinaja sie miedzy filarami a nadgarstkami
+                for (int i = 0; i < chains.size(); i++) {
+                    if (chains.get(i).links.isEmpty()) continue;
+                    chains.get(i).set(anchors.get(i), model.wrist(pos, side[i]));
+                }
+
                 Location floor = at.clone();
                 floor.setY(core.getY());
-                if (t < 400) w.spawnParticle(Particle.BLOCK, floor, 40, 2, 0.3, 2, Material.DIRT.createBlockData());
-                w.spawnParticle(Particle.CHERRY_LEAVES, at.clone().add(0, 4, 0), 14, 3, 3, 3);
-                model.jerk = t >= 384 && t < 445 ? (float) Math.abs(Math.sin(t / 6.0)) : 0;
-                model.move(core.clone().add(0, lift - down, 0));
-                model.animate(t, 1, false, false, false, -1);
+                if (t < 100) w.spawnParticle(Particle.BLOCK, floor, 50, 2.5, 0.3, 2.5, Material.DIRT.createBlockData());
+                w.spawnParticle(Particle.CHERRY_LEAVES, pos.clone().add(0, 4, 0), 14, 3, 3, 3);
+                if (t > 90 && t < 240 && t % 40 == 0) w.playSound(at, Sound.ENTITY_WARDEN_SNIFF, 4, 0.5f);
 
-                if (t > 90 && t < 280 && t % 40 == 0) w.playSound(at, Sound.ENTITY_WARDEN_SNIFF, 4, 0.5f);
-                if (t == 280) groan();
-                if (t == 320) { // uderzenie w podloge
-                    breakGround(floor.clone().add(0, -0.3, 0));
-                    w.spawnParticle(Particle.EXPLOSION_EMITTER, floor, 8, 3, 0.5, 3, 0, null, true);
-                    w.playSound(floor, Sound.ENTITY_GENERIC_EXPLODE, 4, 0.5f);
-                    w.playSound(floor, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 4, 0.6f);
+                // uderzenie piescia: fala, krater, gruz
+                Location impact = core.clone().add(Math.cos(angle) * (dist - 13), 0, Math.sin(angle) * (dist - 13));
+                if (t == 318) {
+                    breakGround(impact, 5, 3);
+                    w.spawnParticle(Particle.FLASH, impact.clone().add(0, 2, 0), 30, 2, 1, 2, 0, null, true);
+                    w.spawnParticle(Particle.EXPLOSION_EMITTER, impact, 12, 4, 0.5, 4, 0, null, true);
+                    w.playSound(impact, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 5, 0.5f);
+                    w.playSound(impact, Sound.ENTITY_GENERIC_EXPLODE, 5, 0.4f);
+                    nearby().forEach(p -> p.setVelocity(p.getVelocity().setY(0.55)));
                 }
-                if (t == 370) scream();
-                if (t == 396) {
-                    w.playSound(core, Sound.ENTITY_IRON_GOLEM_ATTACK, 4, 0.5f);
-                    w.spawnParticle(Particle.FLASH, core.clone().add(0, 5, 0), 20, 2, 2, 2, 0, null, true);
+                if (t >= 318 && t <= 348) {
+                    double r = (t - 316) * 0.6;
+                    for (double a = 0; a < Math.PI * 2; a += 0.6 / r) {
+                        Location l = impact.clone().add(Math.cos(a) * r, 0.3, Math.sin(a) * r);
+                        w.spawnParticle(Particle.BLOCK, l, 3, 0.2, 0.4, 0.2, Material.STONE.createBlockData());
+                        dust(l, Color.fromRGB(255, 80, 190), 3f, 1, 0.1);
+                    }
                 }
-                if (t == 420) {
-                    for (int i = 0; i < chains.size(); i++) snap(i);
+
+                if (t == 390) scream();
+                if (t == 434) {
+                    breakGround(core, 6, 16); // gleboka dziura pod bossem
+                    w.playSound(pos, Sound.ENTITY_IRON_GOLEM_ATTACK, 5, 0.5f);
+                    w.spawnParticle(Particle.FLASH, pos.clone().add(0, 5, 0), 20, 2, 2, 2, 0, null, true);
+                }
+                if (t >= 434 && t < 560) {
+                    if (t % 6 == 0) for (Chain c : chains)
+                        if (!c.links.isEmpty())
+                            w.spawnParticle(Particle.CRIT, c.links.get(c.links.size() - 1).getLocation(), 15, 0.4, 0.4, 0.4, 0.3);
+                    if ((t - 434) % 42 == 0) {
+                        groan();
+                        w.playSound(pos, Sound.BLOCK_CHAIN_BREAK, 5, 0.5f);
+                        w.playSound(pos, Sound.ENTITY_RAVAGER_ROAR, 4, 0.8f);
+                    }
+                }
+                // po kazdym szarpnieciu pekaja kolejne lancuchy
+                if (t == 474) snap(0);
+                if (t == 516) { snap(1); scream(); }
+                if (t == 558) for (int i = 2; i < chains.size(); i++) snap(i);
+                if (t == 600) {
                     scream();
+                    w.playSound(core, Sound.ENTITY_WARDEN_DIG, 5, 0.6f);
                 }
-                if (t == 446) {
-                    breakGround(core);
-                    w.spawnParticle(Particle.EXPLOSION_EMITTER, core, 10, 4, 1, 4, 0, null, true);
-                    w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 4, 0.4f);
+                if (t > 600 && t < 664) {
+                    w.spawnParticle(Particle.BLOCK, core, 60, 5, 0.5, 5, Material.DIRT.createBlockData());
+                    w.spawnParticle(Particle.LARGE_SMOKE, core.clone().subtract(0, 3, 0), 30, 3, 2, 3, 0.02);
+                }
+                if (t == 662) {
+                    w.spawnParticle(Particle.EXPLOSION_EMITTER, core, 14, 4, 2, 4, 0, null, true);
+                    w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 5, 0.4f);
                     w.strikeLightningEffect(core);
                 }
-                if (t >= 500) {
+                if (t >= 690) {
                     broadcast("&dSakura Boss &7został zabrany pod ziemię...");
                     cancel();
                     cleanup();

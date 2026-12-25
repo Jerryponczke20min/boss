@@ -16,12 +16,19 @@ class Hand {
     private final List<BlockDisplay> parts = new ArrayList<>();
     private final Location origin;
     private int next;
+    private final Quaternionf turn = new Quaternionf(), lean = new Quaternionf();
+    private static final Vector3f PIVOT = new Vector3f(0, -9, 0); // ramie wychyla sie od ziemi
 
     Hand(Location at) { origin = at; }
 
     /** curl 0 = otwarta, 1 = zacisnieta; wiggle = ruch palcow. */
-    void update(Location base, float curl, float wiggle) {
+    void update(Location base, float yaw, float curl, float wiggle, float tilt) {
         next = 0;
+        turn.identity().rotateY(yaw);
+        lean.identity().rotateX(tilt);
+        Location at = base.clone();
+        at.setYaw(0);
+        at.setPitch(0);
         // przedramie, nadgarstek, dlon
         seg(v(0, -12, -.3f), v(0, -1, 0), 3.4f, 2.4f, CREASE);
         seg(v(0, -1.4f, 0), v(0, .8f, 0), 3.9f, 2.0f, SKIN);
@@ -37,7 +44,7 @@ class Hand {
         }
         finger(v(2.8f, 1.6f, .2f), new float[]{2.5f, 2.0f, 1.6f}, curl * .8f,
                 new Vector3f(.8f - curl * 1.1f, .7f, .25f), 1.6f);
-        parts.forEach(d -> d.teleport(base));
+        parts.forEach(d -> d.teleport(at));
     }
 
     /** Trzy czlony zginajace sie w strone +Z, z paznokciem. */
@@ -67,7 +74,9 @@ class Hand {
         Vector3f dir = new Vector3f(b).sub(a);
         Quaternionf rot = new Quaternionf().rotationTo(new Vector3f(0, 1, 0), new Vector3f(dir).normalize());
         Vector3f size = new Vector3f(width, dir.length(), depth);
-        Vector3f corner = new Vector3f(a).add(b).mul(.5f).sub(new Vector3f(size).mul(.5f).rotate(rot));
+        Vector3f center = new Vector3f(a).add(b).mul(.5f).sub(PIVOT).rotate(lean).add(PIVOT).rotate(turn);
+        rot = new Quaternionf(turn).mul(lean).mul(rot);
+        Vector3f corner = center.sub(new Vector3f(size).mul(.5f).rotate(rot));
         if (next == parts.size())
             parts.add(origin.getWorld().spawn(origin, BlockDisplay.class, d -> {
                 d.setBlock(m.createBlockData());

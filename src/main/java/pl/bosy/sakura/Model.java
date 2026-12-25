@@ -23,6 +23,8 @@ class Model {
             LEAF = Material.CHERRY_LEAVES, GLOW = Material.PEARLESCENT_FROGLIGHT;
 
     float jerk; // sila szarpania na lancuchach
+    float fight; // 0..1 - walczy, zeby sie wyrwac
+    float throwAngle = Float.NaN; // zamach wlocznia
     private final List<Part> parts = new ArrayList<>();
     private final Location at;
     private final Vector3f[] wrists = {new Vector3f(-1.8f, 1.5f, 0.42f).mul(S), new Vector3f(1.8f, 1.5f, 0.42f).mul(S)};
@@ -211,6 +213,9 @@ class Model {
             else q.rotateZ(s * breathe * .15f).rotateX(walking ? (float) Math.sin(t / 3.0) * s * .45f : 0);
             q.slerp(new Quaternionf().rotateZ(s * 1.85f), kneel);
             q.rotateZ(-s * jerk * .25f);
+            q.rotateZ(fight * (float) Math.sin(t * .45 + i * 3.14) * .6f)
+                    .rotateX(fight * (float) Math.sin(t * .35 + i * 2) * .5f);
+            if (i == 1 && !Float.isNaN(throwAngle)) q = new Quaternionf().rotateX(throwAngle).rotateZ(1.9f);
             arms[i] = q;
             Vector3f w = around(new Vector3f(s * 1.8f, 1.5f, .42f), new Vector3f(s * .7f, 2.65f, 0), q);
             wristNow[i] = around(w, hip, lean).add(0, drop, 0);
@@ -220,6 +225,12 @@ class Model {
             if (p.g == G.LEG) {
                 Vector3f c = new Vector3f(p.c).lerp(p.kc, kneel);
                 Quaternionf r = new Quaternionf(p.rot).slerp(p.kr, kneel);
+                if (fight > 0) { // wierzga nogami
+                    Quaternionf kick = new Quaternionf()
+                            .rotateX(fight * (float) Math.sin(t * .5 + (p.c.x > 0 ? 3.14 : 0)) * .7f);
+                    c = around(c, hip, kick);
+                    r = new Quaternionf(kick).mul(r);
+                }
                 if (walking) {
                     Quaternionf step = new Quaternionf().rotateX((float) Math.sin(t / 3.0) * .5f * Math.signum(p.c.x));
                     c = around(c, hip, step);
@@ -239,7 +250,8 @@ class Model {
                 Vector3f rest = new Vector3f(1.82f, 1.35f, .45f);
                 Vector3f palm = around(rest, new Vector3f(.7f, 2.65f, 0), arms[1]);
                 palm = around(palm, hip, lean).add(0, drop, 0);
-                Quaternionf q = new Quaternionf().rotateX(strike ? 1.0f : cast ? .25f : .06f);
+                Quaternionf q = new Quaternionf().rotateX(!Float.isNaN(throwAngle) ? 1.35f
+                        : strike ? 1.0f : cast ? .25f : .06f);
                 set(p, around(p.c, rest, q).add(palm.sub(rest)), new Quaternionf(q).mul(p.rot), p.size);
                 continue;
             }
@@ -271,7 +283,8 @@ class Model {
                     else q.rotateY((float) Math.sin(t / 18.0) * .2f * (1 - kneel))
                             .rotateX(cast ? -.35f : breathe * .05f + .55f * kneel);
                     q.rotateX(-jerk * .45f);
-                    if (p.g == G.JAW) q.rotateX(jerk * .5f + (cast || strike || struggle >= 0 ? .55f : .08f + Math.abs(breathe) * .08f));
+                    q.rotateY(fight * (float) Math.sin(t * .4) * .7f);
+                    if (p.g == G.JAW) q.rotateX(fight * .5f + jerk * .5f + (cast || strike || struggle >= 0 ? .55f : .08f + Math.abs(breathe) * .08f));
                 }
                 case PETAL -> q.rotateY(t / (cast ? 4.0f : 12.0f));
                 default -> { }

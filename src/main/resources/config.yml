@@ -5,5 +5,6 @@ strefa-czasowa: Europe/Warsaw
 godziny: []
 czas-na-bossa-min: 15   # po tylu minutach niepokonany znika
 final-sekundy: 60       # dlugosc sceny po pokonaniu
+wysokosc-wiszenia: 7    # o ile blokow lancuchy podnosza bossa
 cutscenka:
   grubosc-filara: 1.8   # promien owijania LEDow wokol filara
