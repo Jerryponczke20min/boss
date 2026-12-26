@@ -211,7 +211,7 @@ class Model {
             if (struggle >= 0) q.rotateZ(s * (-.3f + struggle * 1.5f + (float) Math.sin(t * 1.3 + i) * .18f));
             else if (cast) q.rotateZ(s * (1.5f + (float) Math.sin(t / 1.5) * .2f));
             else if (strike && s > 0) q.rotateY(-1.5f).rotateX(-.9f);
-            else q.rotateZ(s * breathe * .15f).rotateX(walking ? (float) Math.sin(t / 3.0) * s * .45f : 0);
+            else q.rotateZ(s * breathe * .15f).rotateX(walking ? (float) Math.sin(t / 5.0) * s * .45f : 0);
             q.slerp(new Quaternionf().rotateZ(s * 1.85f), kneel);
             q.rotateZ(-s * jerk * .25f);
             q.rotateZ(fight * (float) Math.sin(t * .45 + i * 3.14) * .6f)
@@ -237,9 +237,10 @@ class Model {
                     r = new Quaternionf(kick).mul(r);
                 }
                 if (walking) {
-                    Quaternionf step = new Quaternionf().rotateX((float) Math.sin(t / 3.0) * .5f * Math.signum(p.c.x));
+                    Quaternionf step = new Quaternionf().rotateX((float) Math.sin(t / 5.0) * .5f * Math.signum(p.c.x));
                     c = around(c, hip, step);
                     r = new Quaternionf(step).mul(r);
+                    c.y += Math.max(0, (float) Math.cos(t / 5.0) * -Math.signum(p.c.x)) * .28f; // unosi stope
                 }
                 set(p, c, r, new Vector3f(p.size).lerp(p.ks, kneel));
                 continue;
