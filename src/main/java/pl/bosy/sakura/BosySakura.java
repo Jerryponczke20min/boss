@@ -1453,6 +1453,25 @@ public class BosySakura extends JavaPlugin implements Listener {
                 p.getInventory().addItem(wand);
                 msg(s, "Lewy klik: róg 1, prawy klik: róg 2. Boss nie wyjdzie poza ten prostokąt.");
             }
+            case "raj" -> { // podglad sakura raju na 60 sekund
+                if (p == null) break;
+                if (hitbox != null || cutscene) { msg(s, "Poczekaj, aż boss zniknie."); break; }
+                if (paradise != null) paradise.remove();
+                Paradise preview = new Paradise(p.getLocation().add(0, 1, 0),
+                        getConfig().getDouble("promien-zapadliska", 20) + 10, 30);
+                paradise = preview;
+                later(new BukkitRunnable() {
+                    int t = 0;
+                    @Override public void run() {
+                        preview.petals();
+                        if ((t += 8) < 1200) return;
+                        cancel();
+                        preview.remove();
+                        if (paradise == preview) paradise = null;
+                    }
+                }, 0, 8);
+                msg(s, "Podgląd raju na 60 s. /boss usun usuwa od razu.");
+            }
             case "teren" -> {
                 if (a.length > 1 && a[1].equalsIgnoreCase("usun")) {
                     getConfig().set("teren", null);
@@ -1485,7 +1504,7 @@ public class BosySakura extends JavaPlugin implements Listener {
                 drops(m.top).forEach(m.inv::addItem);
                 p.openInventory(m.inv);
             }
-            default -> msg(s, "/boss ustaw | wand | teren [usun] | dach | filar <1-4> | spawn <now|5s|5min> | godzina <dodaj|usun> <17:00> | drop <1-3> | usun");
+            default -> msg(s, "/boss ustaw | raj | wand | teren [usun] | dach | filar <1-4> | spawn <now|5s|5min> | godzina <dodaj|usun> <17:00> | drop <1-3> | usun");
         }
         return true;
     }
