@@ -25,6 +25,7 @@ class Model {
     float jerk; // sila szarpania na lancuchach
     float fight; // 0..1 - walczy, zeby sie wyrwac
     float throwAngle = Float.NaN; // zamach wlocznia
+    float crawl; // 0..1 - czolga sie
     private final List<Part> parts = new ArrayList<>();
     private final Location at;
     private final Vector3f[] wrists = {new Vector3f(-1.8f, 1.5f, 0.42f).mul(S), new Vector3f(1.8f, 1.5f, 0.42f).mul(S)};
@@ -200,7 +201,7 @@ class Model {
     void animate(int t, float kneel, boolean walking, boolean cast, boolean strike, float struggle) {
         float breathe = (float) Math.sin(t / 8.0);
         Vector3f hip = new Vector3f(0, 1.5f, 0);
-        Quaternionf lean = new Quaternionf().rotateX(.3f * kneel);
+        Quaternionf lean = new Quaternionf().rotateX(.3f * kneel + .75f * crawl);
         float drop = -.85f * kneel;
         Quaternionf[] arms = new Quaternionf[2];
         Vector3f[] wristNow = new Vector3f[2];
@@ -216,6 +217,10 @@ class Model {
             q.rotateZ(fight * (float) Math.sin(t * .45 + i * 3.14) * .6f)
                     .rotateX(fight * (float) Math.sin(t * .35 + i * 2) * .5f);
             if (i == 1 && !Float.isNaN(throwAngle)) q = new Quaternionf().rotateX(throwAngle).rotateZ(1.9f);
+            if (crawl > 0) { // rece na zmiane siegaja do przodu i ciagna
+                float reach = (float) Math.sin(t * .25 + i * 3.14);
+                q = new Quaternionf().rotateY(-s * (1.25f + reach * .35f)).rotateZ(-s * (.45f - Math.max(0, reach) * .5f));
+            }
             arms[i] = q;
             Vector3f w = around(new Vector3f(s * 1.8f, 1.5f, .42f), new Vector3f(s * .7f, 2.65f, 0), q);
             wristNow[i] = around(w, hip, lean).add(0, drop, 0);
@@ -250,7 +255,7 @@ class Model {
                 Vector3f rest = new Vector3f(1.82f, 1.35f, .45f);
                 Vector3f palm = around(rest, new Vector3f(.7f, 2.65f, 0), arms[1]);
                 palm = around(palm, hip, lean).add(0, drop, 0);
-                Quaternionf q = new Quaternionf().rotateX(!Float.isNaN(throwAngle) ? 1.35f
+                Quaternionf q = new Quaternionf().rotateX(!Float.isNaN(throwAngle) || crawl > 0 ? 1.35f
                         : strike ? 1.0f : cast ? .25f : .06f);
                 set(p, around(p.c, rest, q).add(palm.sub(rest)), new Quaternionf(q).mul(p.rot), p.size);
                 continue;

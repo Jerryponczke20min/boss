@@ -147,7 +147,8 @@ public class BosySakura extends JavaPlugin implements Listener {
 
     private final List<Entity> leds = new ArrayList<>();
     private final List<Debris> debris = new ArrayList<>();
-    private final List<Location> faked = new ArrayList<>();
+    private final Set<Location> faked = new HashSet<>();
+    private Paradise paradise;
     private final Set<UUID> darkened = new HashSet<>();
 
     private void led(Location l, Material m) {
@@ -272,6 +273,10 @@ public class BosySakura extends JavaPlugin implements Listener {
                 }
                 moveDebris();
                 if (t > 215 && rising != null) breakFree(t, rising, emerge);
+                if (t == 260) { // boss wyszedl - fioletowe swiatla gasna
+                    leds.forEach(Entity::remove);
+                    leds.clear();
+                }
                 if (++t > 480) { // wszystko wraca do normy
                     cancel();
                     restoreArena();
@@ -399,6 +404,55 @@ public class BosySakura extends JavaPlugin implements Listener {
             }
     }
 
+    private boolean nearPillar(int x, int z) {
+        for (int i = 1; i <= 4; i++) {
+            Location f = getLoc("filar." + i);
+            if (f != null && Math.hypot(x + 0.5 - f.getX(), z + 0.5 - f.getZ()) < 2.8) return true;
+        }
+        return false;
+    }
+
+    /** Znika wszystko (tez polplytki i schody) w walcu; tylko po stronie klienta, filary zostaja. */
+    private void destroy(Location center, double radius, int floor, int up, int down) {
+        World w = center.getWorld();
+        int r = (int) Math.ceil(radius);
+        int bottom = Math.max(w.getMinHeight(), floor - down);
+        List<Player> viewers = nearby();
+        for (int x = center.getBlockX() - r; x <= center.getBlockX() + r; x++)
+            for (int z = center.getBlockZ() - r; z <= center.getBlockZ() + r; z++) {
+                if (Math.hypot(x + 0.5 - center.getX(), z + 0.5 - center.getZ()) > radius || nearPillar(x, z)) continue;
+                for (int y = floor + up; y >= bottom; y--) {
+                    Block b = w.getBlockAt(x, y, z);
+                    if (b.getType().isAir() || !faked.add(b.getLocation())) continue;
+                    viewers.forEach(p -> p.sendBlockChange(b.getLocation(), Material.AIR.createBlockData()));
+                    if (y < floor || debris.size() > 220 || random.nextInt(9) != 0) continue;
+                    Debris d = new Debris();
+                    d.pos = b.getLocation().add(0.5, 0.5, 0.5);
+                    d.vel = new Vector(random.nextDouble(-0.25, 0.25), random.nextDouble(0.3, 0.9),
+                            random.nextDouble(-0.25, 0.25));
+                    d.e = w.spawn(d.pos, BlockDisplay.class, e -> {
+                        e.setBlock(b.getBlockData());
+                        e.setPersistent(false);
+                        e.setTeleportDuration(2);
+                    });
+                    debris.add(d);
+                }
+            }
+    }
+
+    /** Gracze nie moga stac nad dziura - wracaja na jej brzeg. */
+    private void keepOut(Location center, double radius) {
+        for (Player p : center.getWorld().getPlayers()) {
+            Vector d = p.getLocation().toVector().subtract(center.toVector()).setY(0);
+            if (d.length() > radius + 1 || p.getGameMode() == GameMode.SPECTATOR) continue;
+            if (d.lengthSquared() < 0.01) d = new Vector(1, 0, 0);
+            Location rim = center.clone().add(d.normalize().multiply(radius + 2.5)).add(0, 1, 0);
+            rim.setYaw((float) Math.toDegrees(Math.atan2(d.getX(), -d.getZ())));
+            rim.setPitch(35);
+            p.teleport(rim);
+        }
+    }
+
     private void restoreArena() {
         for (Player p : Bukkit.getOnlinePlayers()) {
             for (Location l : faked)
@@ -472,6 +526,8 @@ public class BosySakura extends JavaPlugin implements Listener {
         chains.clear();
         if (hand != null) hand.remove();
         hand = null;
+        if (paradise != null) paradise.remove();
+        paradise = null;
         if (spear != null) spear.remove();
         spear = null;
         new ArrayList<>(sidebar).forEach(this::hideBoard);
@@ -781,7 +837,44 @@ public class BosySakura extends JavaPlugin implements Listener {
         rewards();
         bar.removeAll();
         hitbox.remove();
+        crawlHome();
+    }
 
+    private void crawlHome() {
+        Location spawn = getLoc("spawn");
+        if (spawn == null) { cleanup(); return; }
+        final Location home = spawn.clone().add(0, 0.3, 0);
+        final float face = (float) getConfig().getDouble("spawn-yaw", 0);
+        later(new BukkitRunnable() {
+            int t = 0;
+            @Override public void run() {
+                t += 2;
+                Vector d = home.toVector().subtract(core.toVector()).setY(0);
+                if (d.length() <= 0.6) { // dotarl: obraca sie jak przy /boss ustaw
+                    cancel();
+                    core = home.clone();
+                    core.setYaw(face);
+                    core.setPitch(0);
+                    model.crawl = 0;
+                    finale();
+                    return;
+                }
+                core.setYaw((float) Math.toDegrees(Math.atan2(-d.getX(), d.getZ())));
+                double pull = 0.12 + 0.22 * Math.max(0, Math.sin(t * 0.25)); // podciaga sie zrywami
+                core.add(d.normalize().multiply(Math.min(pull, d.length())));
+                model.crawl = 1;
+                model.move(core);
+                model.animate(t, 1, false, false, false, -1);
+                if (t % 26 == 0) {
+                    groan();
+                    core.getWorld().spawnParticle(Particle.BLOCK, core, 40, 2, 0.2, 2, Material.PINK_CONCRETE.createBlockData());
+                }
+                drip(core.clone().add(0, 2, 0));
+            }
+        }, 0, 2);
+    }
+
+    private void finale() {
         List<Location> anchors = new ArrayList<>();
         for (int i = 1; i <= 4; i++) {
             Location f = getLoc("filar." + i);
@@ -797,7 +890,7 @@ public class BosySakura extends JavaPlugin implements Listener {
             side[i] = v.getX() < 0 ? 0 : 1;
         }
         // caly final trwa tyle sekund, z czego reka zajmuje ostatnie 34 s
-        int hang = Math.max(320, getConfig().getInt("final-sekundy", 60) * 20 - 680);
+        int hang = Math.max(320, getConfig().getInt("final-sekundy", 60) * 20 - 750);
         final double height = getConfig().getDouble("wysokosc-wiszenia", 7);
 
         Vector front = new Vector(0, 0, 1).rotateAroundY(Math.toRadians(-core.getYaw()));
@@ -936,7 +1029,9 @@ public class BosySakura extends JavaPlugin implements Listener {
     // reka wylazi, krazy, wali piescia w podloge, lapie, silowanie i wciagniecie
     private void takeByHand(Location fire, List<Location> anchors, int[] side, double height) {
         Location start = core.clone().add(12, 0, 0);
-        breakGround(start, 4, 4);
+        final int floor = core.getBlockY() - 1;
+        final double hole = getConfig().getDouble("dziura-promien", 14);
+        destroy(start, 4.5, floor, 8, 6);
         hand = new Hand(start.clone().subtract(0, 16, 0));
         core.getWorld().playSound(start, Sound.ENTITY_WARDEN_EMERGE, 4, 0.5f);
         core.getWorld().playSound(start, Sound.ENTITY_GENERIC_EXPLODE, 4, 0.5f);
@@ -972,7 +1067,7 @@ public class BosySakura extends JavaPlugin implements Listener {
                         pull = tug * 1.2 + (f < 0.6 ? 4 * Math.sin(f / 0.6 * Math.PI / 2)
                                 : 4 - 2.8 * (f - 0.6) / 0.4);
                     } else {
-                        pull = 3.6 - 3 * ease(t, 560, 590) + 32 * ease(t, 600, 660);
+                        pull = 3.6 - 3 * ease(t, 560, 590) + 36 * ease(t, 600, 690);
                         if (t > 600) fight = 0.6f;
                     }
                     y -= pull;
@@ -982,7 +1077,21 @@ public class BosySakura extends JavaPlugin implements Listener {
                 float yaw = (float) Math.atan2(-Math.cos(angle), -Math.sin(angle)); // wnetrze dloni do bossa
                 hand.update(at, yaw, curl, wiggle, tilt);
                 moveDebris();
-                burn(fire);
+                if (t < 500) burn(fire);
+                // reka rozwala wszystko na drodze - zostaje row w kolko
+                if (t < 318 && t % 4 == 0) destroy(at, 4.2, floor, 8, 5);
+                // po uderzeniu zapada sie cala podloga
+                if (t >= 318 && t <= 378 && t % 4 == 2) {
+                    double r = 4 + (hole - 4) * ease(t, 318, 376);
+                    destroy(core, r, floor, 5, 30);
+                    keepOut(core, r);
+                    w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 3, 0.5f);
+                    for (double a = 0; a < Math.PI * 2; a += 0.3)
+                        w.spawnParticle(Particle.BLOCK, core.clone().add(Math.cos(a) * r, 0.5, Math.sin(a) * r), 6,
+                                0.4, 0.5, 0.4, Material.STONE.createBlockData());
+                }
+                if (t > 378 && t % 10 == 0) keepOut(core, hole);
+                if (paradise != null && t % 8 == 0) paradise.petals();
 
                 Location pos = core.clone().add(0, bossY, 0);
                 model.jerk = 0;
@@ -1004,7 +1113,8 @@ public class BosySakura extends JavaPlugin implements Listener {
                 // uderzenie piescia: fala, krater, gruz
                 Location impact = core.clone().add(Math.cos(angle) * (dist - 13), 0, Math.sin(angle) * (dist - 13));
                 if (t == 318) {
-                    breakGround(impact, 5, 3);
+                    Location deep = core.clone().subtract(0, 27, 0);
+                    paradise = new Paradise(deep, hole, 25);
                     w.spawnParticle(Particle.FLASH, impact.clone().add(0, 2, 0), 30, 2, 1, 2, 0, null, true);
                     w.spawnParticle(Particle.EXPLOSION_EMITTER, impact, 12, 4, 0.5, 4, 0, null, true);
                     w.playSound(impact, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 5, 0.5f);
@@ -1022,7 +1132,6 @@ public class BosySakura extends JavaPlugin implements Listener {
 
                 if (t == 390) scream();
                 if (t == 434) {
-                    breakGround(core, 6, 16); // gleboka dziura pod bossem
                     w.playSound(pos, Sound.ENTITY_IRON_GOLEM_ATTACK, 5, 0.5f);
                     w.spawnParticle(Particle.FLASH, pos.clone().add(0, 5, 0), 20, 2, 2, 2, 0, null, true);
                 }
@@ -1044,17 +1153,17 @@ public class BosySakura extends JavaPlugin implements Listener {
                     scream();
                     w.playSound(core, Sound.ENTITY_WARDEN_DIG, 5, 0.6f);
                 }
-                if (t > 600 && t < 664) {
-                    w.spawnParticle(Particle.BLOCK, core, 60, 5, 0.5, 5, Material.DIRT.createBlockData());
-                    w.spawnParticle(Particle.LARGE_SMOKE, core.clone().subtract(0, 3, 0), 30, 3, 2, 3, 0.02);
+                if (t > 600 && t < 690) {
+                    w.spawnParticle(Particle.CHERRY_LEAVES, pos, 80, 4, 5, 4, 0, null, true);
                 }
-                if (t == 662) {
-                    w.spawnParticle(Particle.EXPLOSION_EMITTER, core, 14, 4, 2, 4, 0, null, true);
+                if (t == 690) {
+                    w.spawnParticle(Particle.FLASH, core.clone().subtract(0, 20, 0), 40, 5, 2, 5, 0, null, true);
+                    w.spawnParticle(Particle.CHERRY_LEAVES, core.clone().subtract(0, 15, 0), 900, 8, 8, 8, 0, null, true);
                     w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 5, 0.4f);
                     w.strikeLightningEffect(core);
                 }
-                if (t >= 690) {
-                    broadcast("&dSakura Boss &7został zabrany pod ziemię...");
+                if (t >= 750) {
+                    broadcast("&dSakura Boss &7został zabrany do sakura raju...");
                     cancel();
                     cleanup();
                 }
@@ -1185,7 +1294,8 @@ public class BosySakura extends JavaPlugin implements Listener {
         String sub = a.length > 0 ? a[0].toLowerCase(Locale.ROOT) : "";
         Player p = s instanceof Player x ? x : null;
         switch (sub) {
-            case "ustaw" -> { if (p != null) { setLoc("spawn", p.getLocation()); msg(s, "Ustawiono spawn bossa."); } }
+            case "ustaw" -> { if (p != null) { getConfig().set("spawn-yaw", p.getLocation().getYaw());
+                setLoc("spawn", p.getLocation()); msg(s, "Ustawiono spawn bossa. Na koniec będzie patrzył tam, gdzie Ty teraz."); } }
             case "dach", "filar" -> {
                 if (p == null) break;
                 Block b = p.getTargetBlockExact(100);
