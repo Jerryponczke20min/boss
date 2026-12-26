@@ -5,6 +5,7 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.boss.*;
 import org.bukkit.command.*;
 import org.bukkit.entity.*;
@@ -528,6 +529,13 @@ public class BosySakura extends JavaPlugin implements Listener {
         hand = null;
         if (paradise != null) paradise.remove();
         paradise = null;
+        flames.forEach(Entity::remove);
+        flames.clear();
+        flameSpeed.clear();
+        falling.forEach(c -> c.e.remove());
+        falling.clear();
+        cells.clear();
+        spearGrip = null;
         if (spear != null) spear.remove();
         spear = null;
         new ArrayList<>(sidebar).forEach(this::hideBoard);
@@ -940,6 +948,11 @@ public class BosySakura extends JavaPlugin implements Listener {
                     w.spawnParticle(Particle.BLOCK, target, 120, 1.5, 0.5, 1.5,
                             target.clone().subtract(0, 1, 0).getBlock().getBlockData());
                     igniteAround(target);
+                    Vector last = flight.clone().add(new Vector(0, -16, 0)).normalize();
+                    spearGrip = end.clone();
+                    spearGround = target.clone();
+                    spearDir = new Vector3f((float) last.getX(), (float) last.getY(), (float) last.getZ());
+                    spearSpeed = 0;
                 }
                 if (t > 46 && t % 4 == 0) burn(target);
                 moveDebris();
@@ -987,16 +1000,136 @@ public class BosySakura extends JavaPlugin implements Listener {
         }, 0, 1);
     }
 
-    /** Ogien tylko po stronie klienta - niczego nie niszczy. */
+    private final List<BlockDisplay> flames = new ArrayList<>();
+    private Location spearGrip, spearGround;
+    private Vector3f spearDir;
+    private double spearSpeed;
+    private final Map<BlockDisplay, Double> flameSpeed = new HashMap<>();
+
+    /** Plomienie na powierzchni wokol wloczni - niczego nie niszcza. */
     private void igniteAround(Location center) {
-        for (int x = -3; x <= 3; x++)
-            for (int z = -3; z <= 3; z++) {
-                if (x * x + z * z > 10 || random.nextInt(4) == 0) continue;
-                Block b = center.getBlock().getRelative(x, 0, z);
-                if (!b.getType().isAir() || !b.getRelative(0, -1, 0).getType().isSolid()) continue;
-                faked.add(b.getLocation());
-                nearby().forEach(p -> p.sendBlockChange(b.getLocation(), Material.FIRE.createBlockData()));
+        World w = center.getWorld();
+        for (int x = -4; x <= 4; x++)
+            for (int z = -4; z <= 4; z++) {
+                if (x * x + z * z > 17 || random.nextInt(3) == 0) continue;
+                for (int y = center.getBlockY() + 5; y >= center.getBlockY() - 5; y--) {
+                    Block b = w.getBlockAt(center.getBlockX() + x, y, center.getBlockZ() + z);
+                    if (!b.getType().isSolid() || faked.contains(b.getLocation())) continue;
+                    Location top = new Location(w, b.getX(), b.getBoundingBox().getMaxY(), b.getZ());
+                    float size = (float) random.nextDouble(0.9, 1.5);
+                    flames.add(w.spawn(top, BlockDisplay.class, d -> {
+                        d.setBlock(Material.FIRE.createBlockData());
+                        d.setPersistent(false);
+                        d.setTeleportDuration(2);
+                        d.setBrightness(new Display.Brightness(15, 15));
+                        d.setTransformation(new Transformation(new Vector3f((1 - size) / 2, 0, (1 - size) / 2),
+                                new Quaternionf(), new Vector3f(size), new Quaternionf()));
+                    }));
+                    break;
+                }
             }
+    }
+
+    /** Gdy pod wlocznia albo ogniem znika ziemia, spadaja az do sakura raju. */
+    private void fallIntoHole(double deepY) {
+        if (spear != null && spearGrip != null) {
+            if (spearSpeed == 0) {
+                for (int dy = -3; dy <= 0; dy++)
+                    if (faked.contains(spearGround.getBlock().getRelative(0, dy, 0).getLocation())) spearSpeed = 0.05;
+            }
+            if (spearSpeed > 0 && spearGrip.getY() + spearDir.y * 7 > deepY) {
+                spearSpeed = Math.min(1.6, spearSpeed + 0.09);
+                spearGrip.add(0, -spearSpeed, 0);
+                spear.update(spearGrip, spearDir);
+                spearGrip.getWorld().spawnParticle(Particle.FLAME, spearGrip, 8, 0.4, 0.8, 0.4, 0.02, null, true);
+            }
+        }
+        for (BlockDisplay f : flames) {
+            Location l = f.getLocation();
+            if (l.getY() <= deepY) continue;
+            boolean noGround = l.getY() < l.getBlockY() + 0.01
+                    ? faked.contains(l.getBlock().getRelative(0, -1, 0).getLocation())
+                    : faked.contains(l.getBlock().getLocation());
+            if (!noGround && !flameSpeed.containsKey(f)) continue;
+            double speed = Math.min(1.5, flameSpeed.merge(f, 0.12, Double::sum));
+            f.teleport(l.subtract(0, speed, 0));
+        }
+    }
+
+    // ---------- zawalanie podlogi: kawaly 2x2 spadaja w przepasc ----------
+    private record Cell(int x, int z, int at) {}
+
+    private static class Chunk {
+        BlockDisplay e; Location pos; double speed;
+    }
+
+    private final List<Cell> cells = new ArrayList<>();
+    private final List<Chunk> falling = new ArrayList<>();
+
+    private void planCollapse(Location center, double radius, int start) {
+        cells.clear();
+        int r = (int) radius;
+        for (int x = -r; x <= r; x += 2)
+            for (int z = -r; z <= r; z += 2) {
+                double dist = Math.hypot(x + 1, z + 1);
+                if (dist > radius) continue;
+                cells.add(new Cell(center.getBlockX() + x, center.getBlockZ() + z,
+                        start + (int) (dist * 3.2) + random.nextInt(12)));
+            }
+    }
+
+    private void collapse(World w, int t, int floor, double deepY) {
+        List<Player> viewers = nearby();
+        cells.removeIf(cell -> {
+            if (cell.at() > t + 10) return false;
+            if (cell.at() > t) { // pekniecia tuz przed oderwaniem
+                w.spawnParticle(Particle.BLOCK, new Location(w, cell.x() + 1, floor + 1.1, cell.z() + 1), 4,
+                        0.8, 0.05, 0.8, Material.STONE.createBlockData());
+                return false;
+            }
+            BlockData top = null;
+            for (int x = cell.x(); x < cell.x() + 2; x++)
+                for (int z = cell.z(); z < cell.z() + 2; z++) {
+                    if (nearPillar(x, z)) continue;
+                    for (int y = floor + 5; y >= Math.max(w.getMinHeight(), floor - 30); y--) {
+                        Block b = w.getBlockAt(x, y, z);
+                        if (b.getType().isAir() || !faked.add(b.getLocation())) continue;
+                        if (top == null) top = b.getBlockData();
+                        viewers.forEach(p -> p.sendBlockChange(b.getLocation(), Material.AIR.createBlockData()));
+                    }
+                }
+            if (top == null) return true;
+            Chunk c = new Chunk();
+            c.pos = new Location(w, cell.x() + 1, floor, cell.z() + 1);
+            BlockData data = top;
+            c.e = w.spawn(c.pos, BlockDisplay.class, d -> {
+                d.setBlock(data);
+                d.setPersistent(false);
+                d.setTeleportDuration(2);
+                d.setViewRange(4);
+                d.setTransformation(new Transformation(new Vector3f(-1, 0, -1), new Quaternionf(),
+                        new Vector3f(2, 1.2f, 2), new Quaternionf()));
+            });
+            after(2, () -> { // powolny obrot podczas spadania
+                Quaternionf rot = new Quaternionf().rotateXYZ((float) random.nextDouble(-2, 2),
+                        (float) random.nextDouble(-1, 1), (float) random.nextDouble(-2, 2));
+                c.e.setInterpolationDelay(0);
+                c.e.setInterpolationDuration(50);
+                c.e.setTransformation(new Transformation(new Vector3f(-1, -0.6f, -1).rotate(rot), rot,
+                        new Vector3f(2, 1.2f, 2), new Quaternionf()));
+            });
+            falling.add(c);
+            return true;
+        });
+        falling.removeIf(c -> {
+            c.speed = Math.min(1.8, c.speed + 0.085); // przyspiesza jak prawdziwy spadek
+            c.pos.subtract(0, c.speed, 0);
+            c.e.teleport(c.pos);
+            if (c.pos.getY() > deepY + 3) return false;
+            if (random.nextInt(4) == 0) w.spawnParticle(Particle.CHERRY_LEAVES, c.pos, 12, 1.5, 1, 1.5, 0, null, true);
+            c.e.remove();
+            return true;
+        });
     }
 
     private void burn(Location center) {
@@ -1030,7 +1163,7 @@ public class BosySakura extends JavaPlugin implements Listener {
     private void takeByHand(Location fire, List<Location> anchors, int[] side, double height) {
         Location start = core.clone().add(12, 0, 0);
         final int floor = core.getBlockY() - 1;
-        final double hole = getConfig().getDouble("dziura-promien", 14);
+        final double hole = getConfig().getDouble("promien-zapadliska", 20);
         destroy(start, 4.5, floor, 8, 6);
         hand = new Hand(start.clone().subtract(0, 16, 0));
         core.getWorld().playSound(start, Sound.ENTITY_WARDEN_EMERGE, 4, 0.5f);
@@ -1067,7 +1200,7 @@ public class BosySakura extends JavaPlugin implements Listener {
                         pull = tug * 1.2 + (f < 0.6 ? 4 * Math.sin(f / 0.6 * Math.PI / 2)
                                 : 4 - 2.8 * (f - 0.6) / 0.4);
                     } else {
-                        pull = 3.6 - 3 * ease(t, 560, 590) + 36 * ease(t, 600, 690);
+                        pull = 3.6 - 3 * ease(t, 560, 590) + 42 * ease(t, 600, 690);
                         if (t > 600) fight = 0.6f;
                     }
                     y -= pull;
@@ -1080,17 +1213,17 @@ public class BosySakura extends JavaPlugin implements Listener {
                 if (t < 500) burn(fire);
                 // reka rozwala wszystko na drodze - zostaje row w kolko
                 if (t < 318 && t % 4 == 0) destroy(at, 4.2, floor, 8, 5);
-                // po uderzeniu zapada sie cala podloga
-                if (t >= 318 && t <= 378 && t % 4 == 2) {
-                    double r = 4 + (hole - 4) * ease(t, 318, 376);
-                    destroy(core, r, floor, 5, 30);
-                    keepOut(core, r);
-                    w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 3, 0.5f);
-                    for (double a = 0; a < Math.PI * 2; a += 0.3)
-                        w.spawnParticle(Particle.BLOCK, core.clone().add(Math.cos(a) * r, 0.5, Math.sin(a) * r), 6,
-                                0.4, 0.5, 0.4, Material.STONE.createBlockData());
+                // po uderzeniu zapada sie cala podloga, od srodka na zewnatrz
+                if (t >= 318) {
+                    collapse(w, t, floor, core.getY() - 34);
+                    double r = Math.min(hole, 4 + (t - 318) / 3.2);
+                    if (t % 6 == 0) keepOut(core, r);
+                    if (t < 400 && t % 8 == 0) {
+                        w.playSound(core, Sound.ENTITY_GENERIC_EXPLODE, 3, 0.5f);
+                        w.playSound(core, Sound.BLOCK_DEEPSLATE_BREAK, 4, 0.5f);
+                    }
                 }
-                if (t > 378 && t % 10 == 0) keepOut(core, hole);
+                fallIntoHole(core.getY() - 34);
                 if (paradise != null && t % 8 == 0) paradise.petals();
 
                 Location pos = core.clone().add(0, bossY, 0);
@@ -1113,8 +1246,8 @@ public class BosySakura extends JavaPlugin implements Listener {
                 // uderzenie piescia: fala, krater, gruz
                 Location impact = core.clone().add(Math.cos(angle) * (dist - 13), 0, Math.sin(angle) * (dist - 13));
                 if (t == 318) {
-                    Location deep = core.clone().subtract(0, 27, 0);
-                    paradise = new Paradise(deep, hole, 25);
+                    paradise = new Paradise(core.clone().subtract(0, 34, 0), hole + 10, 30);
+                    planCollapse(core, hole, t);
                     w.spawnParticle(Particle.FLASH, impact.clone().add(0, 2, 0), 30, 2, 1, 2, 0, null, true);
                     w.spawnParticle(Particle.EXPLOSION_EMITTER, impact, 12, 4, 0.5, 4, 0, null, true);
                     w.playSound(impact, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 5, 0.5f);

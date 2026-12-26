@@ -6,6 +6,6 @@ godziny: []
 czas-na-bossa-min: 15   # po tylu minutach niepokonany znika
 final-sekundy: 60       # dlugosc sceny po pokonaniu
 wysokosc-wiszenia: 7    # o ile blokow lancuchy podnosza bossa
-dziura-promien: 14       # wielkosc zapadliska do sakura raju
+promien-zapadliska: 20   # wielkosc dziury do sakura raju
 cutscenka:
   grubosc-filara: 1.8   # promien owijania LEDow wokol filara

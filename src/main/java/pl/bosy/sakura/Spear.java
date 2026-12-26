@@ -29,7 +29,7 @@ class Spear {
         parts.add(at.getWorld().spawn(at, BlockDisplay.class, d -> {
             d.setBlock(m.createBlockData());
             d.setPersistent(false);
-            d.setTeleportDuration(1);
+            d.setTeleportDuration(2);
             d.setInterpolationDuration(1);
             d.setViewRange(4);
             d.setBrightness(new Display.Brightness(15, 15));

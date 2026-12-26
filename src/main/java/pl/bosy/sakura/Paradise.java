@@ -24,31 +24,40 @@ class Paradise {
         this.radius = radius;
         Random r = new Random();
         // laka: rozowe platki
-        for (double x = -radius; x < radius; x += 4)
-            for (double z = -radius; z < radius; z += 4)
+        for (double x = -radius; x < radius; x += 5)
+            for (double z = -radius; z < radius; z += 5) {
+                if (Math.hypot(x + 2.5, z + 2.5) > radius + 2) continue;
                 box(r.nextInt(3) == 0 ? Material.CHERRY_LEAVES : Material.PINK_CONCRETE_POWDER,
-                        x, -1 - r.nextDouble() * 0.3, z, 4, 1, 4);
-        // staw i sciezka
-        box(Material.PINK_STAINED_GLASS, -radius * .45, 0.05, -3, radius * .9, 0.3, 6);
-        box(Material.CHERRY_PLANKS, -1.5, 0.4, -radius * .8, 3, 0.3, radius * 1.6);
-        // drzewa wisniowe
-        for (int i = 0; i < 9; i++) {
-            double a = Math.PI * 2 * i / 9, d = radius * (0.55 + 0.25 * (i % 2));
-            double x = Math.cos(a) * d, z = Math.sin(a) * d, h = 4 + r.nextInt(4);
-            box(Material.CHERRY_LOG, x - .5, 0, z - .5, 1, h, 1);
-            box(Material.CHERRY_LEAVES, x - 2.5, h - 1, z - 2.5, 5, 2, 5);
-            box(Material.CHERRY_LEAVES, x - 1.5, h + 1, z - 1.5, 3, 1.6, 3);
-            box(Material.PEARLESCENT_FROGLIGHT, x + 1, h - 2, z + 1, .6, .8, .6);
-        }
-        // brama torii
-        box(Material.STRIPPED_CHERRY_LOG, -4, 0, radius * .35, 1, 8, 1);
-        box(Material.STRIPPED_CHERRY_LOG, 3, 0, radius * .35, 1, 8, 1);
-        box(Material.PINK_CONCRETE, -6, 8, radius * .35 - .2, 12, 1, 1.4);
-        box(Material.CHERRY_PLANKS, -5, 6.2, radius * .35, 10, .7, 1);
-        // rozowe niebo dookola (zaslania pustke)
-        double wall = radius + 2, step = 2 * Math.PI * wall / 24;
+                        x, -1 - r.nextDouble() * 0.3, z, 5, 1, 5);
+            }
+        // rzeka i sciezka
+        box(Material.PINK_STAINED_GLASS, -radius * .8, 0.05, -4, radius * 1.6, 0.3, 8);
+        box(Material.CHERRY_PLANKS, -2, 0.5, -radius * .8, 4, 0.3, radius * 1.6);
+        // las wisniowy w trzech pierscieniach
         for (int i = 0; i < 24; i++) {
-            double a = Math.PI * 2 * i / 24;
+            double a = Math.PI * 2 * i / 24, d = radius * (0.3 + 0.27 * (i % 3));
+            double x = Math.cos(a) * d, z = Math.sin(a) * d, h = 5 + r.nextInt(6);
+            box(Material.CHERRY_LOG, x - .6, 0, z - .6, 1.2, h, 1.2);
+            box(Material.CHERRY_LEAVES, x - 3, h - 1, z - 3, 6, 2.4, 6);
+            box(Material.CHERRY_LEAVES, x - 2, h + 1.4, z - 2, 4, 2, 4);
+            if (i % 2 == 0) box(Material.PEARLESCENT_FROGLIGHT, x + 1.5, h - 2.2, z + 1.5, .8, 1, .8);
+        }
+        // trzy bramy torii na sciezce
+        for (int i = -1; i <= 1; i++) {
+            double z = i * radius * .45;
+            box(Material.STRIPPED_CHERRY_LOG, -5, 0, z, 1.2, 10, 1.2);
+            box(Material.STRIPPED_CHERRY_LOG, 3.8, 0, z, 1.2, 10, 1.2);
+            box(Material.PINK_CONCRETE, -8, 10, z - .2, 16, 1.2, 1.6);
+            box(Material.CHERRY_PLANKS, -6.5, 8, z, 13, .8, 1.2);
+        }
+        // wielkie drzewo na srodku z boku
+        box(Material.CHERRY_LOG, radius * .25, 0, radius * .25, 3, 16, 3);
+        box(Material.CHERRY_LEAVES, radius * .25 - 7, 13, radius * .25 - 7, 17, 4, 17);
+        box(Material.CHERRY_LEAVES, radius * .25 - 4, 17, radius * .25 - 4, 11, 4, 11);
+        // rozowe niebo dookola (zaslania pustke)
+        double wall = radius + 2, step = 2 * Math.PI * wall / 36;
+        for (int i = 0; i < 36; i++) {
+            double a = Math.PI * 2 * i / 36;
             Quaternionf turn = new Quaternionf().rotateY((float) (-a + Math.PI / 2));
             Vector3f size = new Vector3f((float) step + .2f, (float) wallHeight, .5f);
             Vector3f corner = new Vector3f((float) (Math.cos(a) * wall), -1, (float) (Math.sin(a) * wall))
@@ -73,8 +82,8 @@ class Paradise {
     }
 
     void petals() {
-        base.getWorld().spawnParticle(Particle.CHERRY_LEAVES, base.clone().add(0, 8, 0), 60,
-                radius * .6, 3, radius * .6, 0, null, true);
+        base.getWorld().spawnParticle(Particle.CHERRY_LEAVES, base.clone().add(0, 12, 0), 200,
+                radius * .6, 5, radius * .6, 0, null, true);
     }
 
     void remove() { parts.forEach(BlockDisplay::remove); parts.clear(); }
