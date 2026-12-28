@@ -2,7 +2,8 @@ zycie: 5000         # HP bossa
 promien-areny: 30
 mnoznik-obrazen: 1.0
 strefa-czasowa: Europe/Warsaw
-godziny: []
+resp-co-dni: 2
+resp-godzina: "17:35"
 czas-na-bossa-min: 15   # po tylu minutach niepokonany znika
 final-sekundy: 60       # dlugosc sceny po pokonaniu
 wysokosc-wiszenia: 7    # o ile blokow lancuchy podnosza bossa

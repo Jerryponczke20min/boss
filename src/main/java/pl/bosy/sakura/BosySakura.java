@@ -128,15 +128,34 @@ public class BosySakura extends JavaPlugin implements Listener {
             }
     }
 
-    // ---------- godziny ----------
+    // ---------- resp co kilka dni ----------
+    private ZoneId zone() { return ZoneId.of(getConfig().getString("strefa-czasowa", "Europe/Warsaw")); }
+
+    /** Najblizsza godzina respu od teraz (dzis albo jutro). */
+    private long firstRespawn() {
+        String[] t = getConfig().getString("resp-godzina", "17:35").split(":");
+        ZonedDateTime now = ZonedDateTime.now(zone());
+        ZonedDateTime next = now.withHour(Integer.parseInt(t[0])).withMinute(Integer.parseInt(t[1]))
+                .withSecond(0).withNano(0);
+        if (!next.isAfter(now)) next = next.plusDays(1);
+        return next.toInstant().toEpochMilli();
+    }
+
     private void checkHours() {
-        ZonedDateTime now = ZonedDateTime.now(ZoneId.of(getConfig().getString("strefa-czasowa", "Europe/Warsaw")));
-        String hm = now.format(DateTimeFormatter.ofPattern("HH:mm"));
-        String key = now.toLocalDate() + " " + hm;
-        if (!key.equals(lastTrigger) && getConfig().getStringList("godziny").contains(hm)) {
-            lastTrigger = key;
-            startCutscene();
+        long next = getConfig().getLong("nastepny-resp", 0);
+        if (next == 0) {
+            getConfig().set("nastepny-resp", firstRespawn());
+            saveConfig();
+            return;
         }
+        if (System.currentTimeMillis() < next) return;
+        // przegapiony termin (serwer wylaczony) tez daje jeden resp
+        ZonedDateTime date = java.time.Instant.ofEpochMilli(next).atZone(zone());
+        int days = Math.max(1, getConfig().getInt("resp-co-dni", 2));
+        while (date.toInstant().toEpochMilli() <= System.currentTimeMillis()) date = date.plusDays(days);
+        getConfig().set("nastepny-resp", date.toInstant().toEpochMilli());
+        saveConfig();
+        if (hitbox == null && !cutscene && getLoc("spawn") != null) startCutscene();
     }
 
     // ---------- cutscenka ----------
@@ -469,6 +488,12 @@ public class BosySakura extends JavaPlugin implements Listener {
         hp = getConfig().getDouble("zycie", 5000);
         dying = false;
         damage.clear();
+        for (int i = 1; i <= 3; i++) {
+            if (!drops(i).isEmpty()) continue;
+            int top = i;
+            Bukkit.getOnlinePlayers().stream().filter(x -> x.hasPermission("sakura.admin"))
+                    .forEach(x -> msg(x, "&cPusta pula dropu TOP " + top + "!"));
+        }
         ticks = 0;
         castUntil = 0;
         strikeUntil = 0;
@@ -1382,14 +1407,15 @@ public class BosySakura extends JavaPlugin implements Listener {
             UUID id = top.get(i).getKey();
             broadcast("&fTOP " + (i + 1) + ": &d" + name(id) + " &7- " + top.get(i).getValue().intValue() + " dmg");
             Player p = Bukkit.getPlayer(id);
-            for (ItemStack item : drops(i + 1)) {
-                if (p == null) { at.getWorld().dropItemNaturally(at, item); continue; }
-                p.getInventory().addItem(item).values()
-                        .forEach(rest -> p.getWorld().dropItemNaturally(p.getLocation(), rest));
-            }
+            ItemStack item = roll(i + 1);
+            if (item == null) continue;
+            if (p == null) { at.getWorld().dropItemNaturally(at, item); continue; }
+            p.getInventory().addItem(item).values()
+                    .forEach(rest -> p.getWorld().dropItemNaturally(p.getLocation(), rest));
         }
     }
 
+    // ---------- dropy z procentami: kazdy z top 3 dostaje jeden item ----------
     private List<ItemStack> drops(int top) {
         List<ItemStack> list = new ArrayList<>();
         for (Object o : getConfig().getList("drop.top" + top, List.of()))
@@ -1397,15 +1423,116 @@ public class BosySakura extends JavaPlugin implements Listener {
         return list;
     }
 
-    @EventHandler
-    public void onClose(InventoryCloseEvent e) {
-        if (!(e.getInventory().getHolder() instanceof DropMenu m)) return;
-        List<ItemStack> items = new ArrayList<>();
-        for (ItemStack i : e.getInventory().getContents())
-            if (i != null && !i.getType().isAir()) items.add(i.clone());
-        getConfig().set("drop.top" + m.top, items);
+    private List<Double> chances(int top, int size) {
+        List<Double> list = new ArrayList<>(getConfig().getDoubleList("drop-szansa.top" + top));
+        while (list.size() < size) list.add(10.0);
+        return new ArrayList<>(list.subList(0, size));
+    }
+
+    private void saveDrops(int top, List<ItemStack> items, List<Double> chances) {
+        getConfig().set("drop.top" + top, items);
+        getConfig().set("drop-szansa.top" + top, chances);
         saveConfig();
-        msg(e.getPlayer(), "Zapisano drop dla TOP " + m.top + ".");
+    }
+
+    /** Losuje dokladnie jeden item; procenty sa przeliczane proporcjonalnie. */
+    private ItemStack roll(int top) {
+        List<ItemStack> items = drops(top);
+        if (items.isEmpty()) return null;
+        List<Double> chance = chances(top, items.size());
+        double sum = chance.stream().mapToDouble(Double::doubleValue).sum();
+        if (sum <= 0) return items.get(random.nextInt(items.size()));
+        double r = random.nextDouble() * sum;
+        for (int i = 0; i < items.size(); i++) {
+            r -= chance.get(i);
+            if (r < 0) return items.get(i);
+        }
+        return items.get(items.size() - 1);
+    }
+
+    private void openDrops(Player p, int top) {
+        DropMenu m = new DropMenu(top);
+        m.inv = Bukkit.createInventory(m, 27, text("&8Drop dla TOP " + top));
+        fillDrops(m);
+        p.openInventory(m.inv);
+    }
+
+    private void fillDrops(DropMenu m) {
+        m.inv.clear();
+        List<ItemStack> items = drops(m.top);
+        List<Double> chance = chances(m.top, items.size());
+        double sum = chance.stream().mapToDouble(Double::doubleValue).sum();
+        for (int i = 0; i < Math.min(27, items.size()); i++) {
+            ItemStack icon = items.get(i).clone();
+            var meta = icon.getItemMeta();
+            List<Component> lore = meta.lore() == null ? new ArrayList<>() : new ArrayList<>(meta.lore());
+            double real = sum > 0 ? chance.get(i) * 100 / sum : 100.0 / items.size();
+            lore.add(text("&dUstawione: " + Math.round(chance.get(i)) + "% &7(razem w puli: " + Math.round(sum) + "%)"));
+            lore.add(text("&aFaktyczna szansa: " + String.format("%.1f", real) + "%"));
+            lore.add(text("&7Lewy +5, prawy -5, z Shift po 1"));
+            lore.add(text("&cQ - usuń"));
+            meta.lore(lore);
+            icon.setItemMeta(meta);
+            m.inv.setItem(i, icon);
+        }
+    }
+
+    @EventHandler
+    public void onDropClick(org.bukkit.event.inventory.InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof DropMenu m)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p) || !p.hasPermission("sakura.admin")) return;
+        List<ItemStack> items = drops(m.top);
+        List<Double> chance = chances(m.top, items.size());
+        int slot = e.getRawSlot();
+        if (slot >= 27) { // klik w swoim ekwipunku dodaje kopie itemu
+            ItemStack clicked = e.getCurrentItem();
+            if (clicked == null || clicked.getType().isAir() || items.size() >= 27) return;
+            items.add(clicked.clone());
+            chance.add(10.0);
+        } else {
+            if (slot < 0 || slot >= items.size()) return;
+            var click = e.getClick();
+            if (click == org.bukkit.event.inventory.ClickType.DROP
+                    || click == org.bukkit.event.inventory.ClickType.CONTROL_DROP) {
+                items.remove(slot);
+                chance.remove(slot);
+            } else {
+                double step = e.isShiftClick() ? 1 : 5;
+                if (e.isRightClick()) step = -step;
+                else if (!e.isLeftClick()) return;
+                chance.set(slot, Math.max(1, Math.min(100, chance.get(slot) + step)));
+            }
+        }
+        saveDrops(m.top, items, chance);
+        fillDrops(m);
+    }
+
+    @EventHandler
+    public void onDropDrag(org.bukkit.event.inventory.InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof DropMenu) e.setCancelled(true);
+    }
+
+    private void dropCommand(Player p, String[] a) {
+        if (a.length == 2 && a[1].matches("[1-3]")) { openDrops(p, Integer.parseInt(a[1])); return; }
+        if (a.length == 4 && a[1].equalsIgnoreCase("dodaj") && a[2].matches("(?i)top[1-3]")
+                && a[3].matches("\\d{1,3}%?")) {
+            int top = a[2].charAt(3) - '0';
+            int percent = Integer.parseInt(a[3].replace("%", ""));
+            ItemStack hand = p.getInventory().getItemInMainHand();
+            List<ItemStack> items = drops(top);
+            if (percent < 1 || percent > 100 || hand.getType().isAir() || items.size() >= 27) {
+                msg(p, "Weź item do ręki i podaj 1-100 (maks. 27 itemów w puli).");
+                return;
+            }
+            List<Double> chance = chances(top, items.size());
+            items.add(hand.clone());
+            chance.add((double) percent);
+            saveDrops(top, items, chance);
+            msg(p, "Dodano do TOP " + top + " z szansą " + percent + "%.");
+            return;
+        }
+        msg(p, "/boss drop <1|2|3> albo /boss drop dodaj <top1|top2|top3> <procent>");
     }
 
     // ---------- topka w miejscu scoreboardu BosyBoard ----------
@@ -1548,26 +1675,23 @@ public class BosySakura extends JavaPlugin implements Listener {
                 msg(s, "Usunięto bossa i anulowano odliczanie.");
             }
             case "godzina" -> {
-                List<String> hours = new ArrayList<>(getConfig().getStringList("godziny"));
-                if (a.length == 3 && a[2].matches("([01]?\\d|2[0-3])(:[0-5]\\d)?")) {
-                    String[] t = a[2].split(":");
-                    String hm = String.format("%02d:%s", Integer.parseInt(t[0]), t.length > 1 ? t[1] : "00");
-                    if (a[1].equalsIgnoreCase("dodaj") && !hours.contains(hm)) hours.add(hm);
-                    if (a[1].equalsIgnoreCase("usun")) hours.remove(hm);
-                    Collections.sort(hours);
-                    getConfig().set("godziny", hours);
+                if (a.length == 2 && a[1].matches("([01]?\\d|2[0-3]):[0-5]\\d")) {
+                    getConfig().set("resp-godzina", a[1]);
+                    getConfig().set("nastepny-resp", firstRespawn());
                     saveConfig();
                 }
-                msg(s, "Godziny: " + (hours.isEmpty() ? "brak" : String.join(", ", hours)));
+                msg(s, "Resp co " + getConfig().getInt("resp-co-dni", 2) + " dni o "
+                        + getConfig().getString("resp-godzina", "17:35"));
+            }
+            case "czas" -> {
+                long left = Math.max(0, getConfig().getLong("nastepny-resp", 0) - System.currentTimeMillis()) / 60_000;
+                msg(s, "Następny resp za " + left / 1440 + " d " + left % 1440 / 60 + " h " + left % 60 + " min");
             }
             case "drop" -> {
-                if (p == null || a.length < 2 || !a[1].matches("[1-3]")) { msg(s, "/boss drop <1|2|3>"); break; }
-                DropMenu m = new DropMenu(Integer.parseInt(a[1]));
-                m.inv = Bukkit.createInventory(m, 27, text("&8Drop dla TOP " + m.top));
-                drops(m.top).forEach(m.inv::addItem);
-                p.openInventory(m.inv);
+                if (p == null) { msg(s, "Tylko w grze."); break; }
+                dropCommand(p, a);
             }
-            default -> msg(s, "/boss ustaw | raj | zawal | wand | teren [usun] | dach | filar <1-4> | spawn <now|5s|5min> | godzina <dodaj|usun> <17:00> | drop <1-3> | usun");
+            default -> msg(s, "/boss ustaw | raj | zawal | wand | teren [usun] | dach | filar <1-4> | spawn <now|5s|5min> | godzina <17:35> | czas | drop <1-3> | drop dodaj <top1-3> <procent> | usun");
         }
         return true;
     }
